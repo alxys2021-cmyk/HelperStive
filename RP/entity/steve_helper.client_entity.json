@@ -18,13 +18,13 @@
       },
       "scripts": {
         "pre_animation": [
-          "variable.walk_check = query.ground_speed > 0.05 || query.modified_move_speed > 0.01 || query.is_moving;",
-          "variable.tcos0 = math.cos(query.modified_distance_moved * 38.17) * 45.0;"
+          "variable.walk_speed = math.max(query.modified_move_speed, query.ground_speed * 0.25);",
+          "variable.tcos0 = math.cos(query.modified_distance_moved * 38.17) * 45.0 * math.min(variable.walk_speed, 1.0);"
         ],
         "animate": [
           "look_at_target",
           {
-            "walk": "variable.walk_check > 0.0"
+            "walk": "variable.walk_speed > 0.02"
           }
         ]
       },
