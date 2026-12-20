@@ -10,8 +10,9 @@ const LOG_TYPES = [
 ];
 
 const steveTargets = new Map();
+const lookTimers = new Map(); // playerId -> startTime (когда начал смотреть)
 
-// ==================== СПАВН ПРИ ВХОДЕ (ПРИНУДИТЕЛЬНЫЙ) ====================
+// ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
@@ -21,32 +22,40 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
 
     try {
       const dim = player.dimension;
-
-      // Ищем ВСЕХ Стивов в мире
       const allSteves = dim.getEntities({ type: STEVE_ID });
 
       if (allSteves.length > 0) {
-        // Телепортируем первого Стива к игроку
-        const steve = allSteves[0];
-        steve.teleport({
-          x: player.location.x + 2,
+        allSteves[0].teleport({
+          x: player.location.x + 1,
           y: player.location.y,
-          z: player.location.z + 2
+          z: player.location.z + 1
         });
         player.sendMessage("§a[Стив] Я здесь!");
       } else {
-        // Стива нет — спавним
         const steve = dim.spawnEntity(STEVE_ID, {
-          x: player.location.x + 2,
+          x: player.location.x + 1,
           y: player.location.y,
-          z: player.location.z + 2
+          z: player.location.z + 1
         });
         steve.nameTag = "§aСтив-Помощник";
         player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу рубить.");
       }
+
+      system.runTimeout(() => {
+        try {
+          const steves = dim.getEntities({ type: STEVE_ID });
+          if (steves.length > 0) {
+            steves[0].teleport({
+              x: player.location.x + 1,
+              y: player.location.y,
+              z: player.location.z + 1
+            });
+          }
+        } catch (e) {}
+      }, 20);
+
     } catch (e) {
       player.sendMessage("§c[Ошибка спавна] " + e.message);
-      console.warn("§c[Стив] Ошибка спавна: " + e.message);
     }
   });
 });
@@ -102,7 +111,7 @@ system.runInterval(() => {
         continue;
       }
 
-      // 2. Следование за игроком
+      // 2. Следование за игроком (если дальше 5 блоков)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -123,6 +132,43 @@ system.runInterval(() => {
         try {
           steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
         } catch (e) {}
+      }
+
+      // 3. Поворот к игроку, если он смотрит на Стива > 5 сек
+      for (const p of players) {
+        const toSteve = {
+          x: steve.location.x - p.location.x,
+          y: steve.location.y - p.location.y,
+          z: steve.location.z - p.location.z
+        };
+        const distToSteve = Math.sqrt(toSteve.x**2 + toSteve.y**2 + toSteve.z**2);
+        if (distToSteve > 30) continue;
+
+        // Вектор взгляда игрока
+        const view = p.getViewDirection();
+        const dot = (toSteve.x * view.x + toSteve.y * view.y + toSteve.z * view.z) / (distToSteve || 1);
+
+        // Если игрок смотрит примерно на Стива (dot > 0.9 — угол < 25°)
+        if (dot > 0.9) {
+          const now = Date.now();
+          if (!lookTimers.has(p.id)) {
+            lookTimers.set(p.id, now);
+          } else {
+            const elapsed = now - lookTimers.get(p.id);
+            if (elapsed >= 5000) {
+              // Стив поворачивается к игроку (телепорт с поворотом)
+              const dx = p.location.x - steve.location.x;
+              const dz = p.location.z - steve.location.z;
+              const yaw = Math.atan2(-dx, dz) * (180 / Math.PI);
+              try {
+                steve.teleport(steve.location, { rotation: { x: 0, y: yaw } });
+              } catch (e) {}
+              lookTimers.delete(p.id);
+            }
+          }
+        } else {
+          lookTimers.delete(p.id);
+        }
       }
     }
   } catch (e) {}
