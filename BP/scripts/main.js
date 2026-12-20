@@ -12,29 +12,6 @@ const lastFace = new Map();
 const sneakCooldowns = new Map();
 const lastClick = new Map();
 
-// ==================== АНИМАЦИИ ====================
-function stopSteveAnim(steve, task) {
-  if (task && !task.animPlaying) return;
-  if (task) task.animPlaying = false;
-  try {
-    if (typeof steve.stopAnimation === "function") {
-      steve.stopAnimation("animation.player.move.arms");
-      steve.stopAnimation("animation.player.move.legs");
-    }
-  } catch (e) {}
-}
-
-function startSteveAnim(steve, task) {
-  if (!task || task.animPlaying) return;
-  task.animPlaying = true;
-  try {
-    if (typeof steve.playAnimation === "function") {
-      steve.playAnimation("animation.player.move.arms");
-      steve.playAnimation("animation.player.move.legs");
-    }
-  } catch (e) {}
-}
-
 // ==================== РЕЙКАСТ ====================
 function getTargetBlock(player) {
   try {
@@ -197,20 +174,13 @@ function handleToolUse(player, item, providedBlock = null) {
   const bz = block.z ?? block.location?.z;
   if (bx === undefined || by === undefined || bz === undefined) return true;
 
-  // Если у Стива уже была задача — сбрасываем её и останавливаем анимацию
-  if (steveTasks.has(steve.id)) {
-    stopSteveAnim(steve, steveTasks.get(steve.id));
-    steveTasks.delete(steve.id);
-  }
-
   steveTasks.set(steve.id, {
     type: isWand ? "walk" : "break",
     x: bx + 0.5,
     y: by + 1,
     z: bz + 0.5,
     blockPos: { x: bx, y: by, z: bz },
-    phase: "move",
-    animPlaying: false
+    phase: "move"
   });
   steveStuck.delete(steve.id);
 
@@ -263,9 +233,6 @@ system.runInterval(() => {
 
         // ===== ЛОМАНИЕ 1.2 СЕК =====
         if (task.phase === "breaking") {
-          // На месте — анимацию ходьбы гасим
-          stopSteveAnim(steve, task);
-
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
           if (!block || block.typeId === "minecraft:air") {
@@ -302,7 +269,6 @@ system.runInterval(() => {
               });
             } catch (e) {}
             if (players[0]) players[0].sendMessage(`§b[Стив] Сломал блок: ${name}`);
-            stopSteveAnim(steve, task);
             steveTasks.delete(steve.id);
             steveStuck.delete(steve.id);
             try { steve.clearVelocity(); } catch (e) {}
@@ -319,27 +285,22 @@ system.runInterval(() => {
         if (task.type === "break") {
           const b = steve.dimension.getBlock(task.blockPos);
           if (!b || b.typeId === "minecraft:air") {
-            stopSteveAnim(steve, task);
             steveTasks.delete(steve.id);
             steveStuck.delete(steve.id);
             continue;
           }
         }
 
-        // Прибытие по палочке
         if (task.type === "walk" && hdist < 1.0 && Math.abs(dy) < 2) {
           try { steve.clearVelocity(); } catch (e) {}
-          stopSteveAnim(steve, task);
           if (players[0]) players[0].sendMessage("§a[Стив] Пришёл к цели!");
           steveTasks.delete(steve.id);
           steveStuck.delete(steve.id);
           continue;
         }
 
-        // Прибытие к блоку для ломания
         if (task.type === "break" && hdist < 1.8 && Math.abs(dy) < 2.5) {
           try { steve.clearVelocity(); } catch (e) {}
-          stopSteveAnim(steve, task);
           task.phase = "breaking";
           task.breakStart = now;
           task.nextFx = 0;
@@ -366,10 +327,6 @@ system.runInterval(() => {
           } catch (e) {}
         }
 
-        // Принудительно машем руками и ногами при движении
-        startSteveAnim(steve, task);
-
-        // Авто-прыжок если застрял
         let st = steveStuck.get(steve.id);
         if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
         if (now - st.t > 1500) {
