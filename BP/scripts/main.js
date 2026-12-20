@@ -68,7 +68,7 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. ПОДБОР ТОПОРА (все сущности, ищем компонент item)
+      // 1. ПОДБОР ТОПОРА (через typeId === "minecraft:item")
       if (!steve.getDynamicProperty("axe_type")) {
         const entities = dim.getEntities({
           location: steve.location,
@@ -78,7 +78,9 @@ system.runInterval(() => {
         for (const entity of entities) {
           if (entity.id === steve.id) continue;
           if (entity.typeId === "minecraft:player") continue;
+          if (entity.typeId !== "minecraft:item") continue;
 
+          // Пытаемся получить компонент item
           let itemComp = null;
           try { itemComp = entity.getComponent("minecraft:item"); } catch (e) {}
           if (!itemComp) {
@@ -89,7 +91,6 @@ system.runInterval(() => {
           const type = itemComp.itemStack.typeId;
           if (!AXE_TYPES.includes(type)) continue;
 
-          // Подбираем
           steve.setDynamicProperty("axe_type", type);
           try {
             steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
@@ -102,7 +103,7 @@ system.runInterval(() => {
         }
       }
 
-      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (телепорт шагами)
+      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (плавно через applyImpulse)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -119,15 +120,8 @@ system.runInterval(() => {
         const dy = nearest.location.y - steve.location.y;
         const dz = nearest.location.z - steve.location.z;
         const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-
-        // Шаг на 1 блок в сторону игрока
-        const step = 1.0;
-        const nx = steve.location.x + (dx / dist) * step;
-        const ny = steve.location.y;
-        const nz = steve.location.z + (dz / dist) * step;
-
         try {
-          steve.teleport({ x: nx, y: ny, z: nz });
+          steve.applyImpulse({ x: (dx / dist) * 0.2, y: 0, z: (dz / dist) * 0.2 });
         } catch (e) {}
       }
 
