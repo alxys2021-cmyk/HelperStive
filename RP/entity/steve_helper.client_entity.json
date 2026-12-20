@@ -13,17 +13,18 @@
         "default": "geometry.humanoid.custom"
       },
       "animations": {
-        "move": "animation.humanoid.move.v1.0",
+        "walk": "animation.steve_helper.walk",
         "look_at_target": "animation.common.look_at_target"
       },
       "scripts": {
         "pre_animation": [
-          "variable.tcos0 = (math.cos(query.modified_distance_moved * 38.17) * 57.3);"
+          "variable.walk_check = query.ground_speed > 0.05 || query.modified_move_speed > 0.01 || query.is_moving;",
+          "variable.tcos0 = math.cos(query.modified_distance_moved * 38.17) * 45.0;"
         ],
         "animate": [
           "look_at_target",
           {
-            "move": "query.modified_distance_moved > 0.001"
+            "walk": "variable.walk_check > 0.0"
           }
         ]
       },
