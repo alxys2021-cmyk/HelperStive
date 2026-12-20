@@ -13,103 +13,67 @@ const AXE_TYPES = [
 
 const steveTargets = new Map();
 
-// ==================== СОХРАНЕНИЕ ПРОГРЕССА ====================
-function saveSteveProgress(steve) {
-  const axe = steve.getDynamicProperty("axe_type") || "";
-  const wood = steve.getDynamicProperty("wood_count") || 0;
-  world.setDynamicProperty("steve_saved_axe", axe);
-  world.setDynamicProperty("steve_saved_wood", wood);
-}
-
-function loadSteveProgress(steve) {
-  const axe = world.getDynamicProperty("steve_saved_axe");
-  const wood = world.getDynamicProperty("steve_saved_wood");
-  
-  if (axe) {
-    steve.setDynamicProperty("axe_type", axe);
-    try {
-      steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axe, 1));
-    } catch (e) {}
-  }
-  if (wood) {
-    steve.setDynamicProperty("wood_count", wood);
-  }
+function getOverworld() {
+  return world.getDimension("overworld");
 }
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
+  const dim = player.dimension;
 
-  const nearby = player.dimension.getEntities({
+  const nearby = dim.getEntities({
     location: player.location,
     maxDistance: 40,
     type: STEVE_ID
   });
 
   if (nearby.length === 0) {
-    const steve = player.dimension.spawnEntity(STEVE_ID, {
+    const steve = dim.spawnEntity(STEVE_ID, {
       x: player.location.x + 2,
       y: player.location.y,
       z: player.location.z + 2
     });
     steve.nameTag = "§aСтив-Помощник";
-    loadSteveProgress(steve);
     player.sendMessage("§a[Стив] Привет! Бросай мне топор — я буду рубить дерево.");
   }
 });
 
-// ==================== УДАЛЕНИЕ ПРИ ВЫХОДЕ (С СОХРАНЕНИЕМ) ====================
-world.afterEvents.playerLeave.subscribe((eventData) => {
-  const overworld = world.getDimension("overworld");
-  const steves = overworld.getEntities({ type: STEVE_ID });
+// ==================== ПОДБОР ТОПОРА (ЧЕРЕЗ ТИКЕР) ====================
+system.runInterval(() => {
+  const dim = getOverworld();
+  const steves = dim.getEntities({ type: STEVE_ID });
+
   for (const steve of steves) {
-    saveSteveProgress(steve);
-    steve.remove();
-  }
-});
+    // Если у Стива уже есть топор — пропускаем
+    if (steve.getDynamicProperty("axe_type")) continue;
 
-// ==================== ПОДБОР ТОПОРА ====================
-world.afterEvents.itemDropped.subscribe((eventData) => {
-  const item = eventData.itemStack;
-  const source = eventData.source;
-  if (!source) return;
-  if (!AXE_TYPES.includes(item.typeId)) return;
+    const items = dim.getEntities({
+      location: steve.location,
+      maxDistance: 7,
+      type: "minecraft:item"
+    });
 
-  const steves = source.dimension.getEntities({
-    location: source.location,
-    maxDistance: 7,
-    type: STEVE_ID
-  });
-  if (steves.length === 0) return;
+    for (const itemEntity of items) {
+      const comp = itemEntity.getComponent("item");
+      if (!comp) continue;
+      const type = comp.itemStack.typeId;
 
-  const steve = steves[0];
+      if (AXE_TYPES.includes(type)) {
+        steve.setDynamicProperty("axe_type", type);
+        try {
+          steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
+        } catch (e) {}
+        itemEntity.remove();
 
-  const droppedItems = source.dimension.getEntities({
-    location: source.location,
-    maxDistance: 7,
-    type: "minecraft:item"
-  });
-  let targetItem = null;
-  for (const e of droppedItems) {
-    const comp = e.getComponent("item");
-    if (comp && comp.itemStack.typeId === item.typeId) {
-      targetItem = e;
-      break;
+        const players = world.getPlayers();
+        if (players.length > 0) players[0].sendMessage(`§a[Стив] Подобрал ${type.replace("minecraft:", "")}!`);
+        break;
+      }
     }
   }
-
-  if (targetItem) {
-    steveTargets.set(steve.id, {
-      type: "axe",
-      x: targetItem.location.x,
-      y: targetItem.location.y,
-      z: targetItem.location.z,
-      entityId: targetItem.id
-    });
-    source.sendMessage("§a[Стив] Вижу топор! Иду подбирать...");
-  }
-});
+}, 20); // раз в секунду
 
 // ==================== РУБКА ДЕРЕВА ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
@@ -160,16 +124,10 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   try {
     steve.navigateTo({ x: bestLog.x, y: bestLog.y, z: bestLog.z }, { speedMultiplier: 1.2 });
-  } catch (e) {
-    const dx = bestLog.x - steve.location.x;
-    const dy = bestLog.y - steve.location.y;
-    const dz = bestLog.z - steve.location.z;
-    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    steve.applyImpulse({ x: (dx / len) * 0.5, y: 0.1, z: (dz / len) * 0.5 });
-  }
+  } catch (e) {}
 });
 
-// ==================== ТИКЕР ====================
+// ==================== ТИКЕР ЛОМАНИЯ ====================
 system.runInterval(() => {
   for (const [steveId, target] of steveTargets.entries()) {
     const steve = world.getEntity(steveId);
@@ -182,33 +140,6 @@ system.runInterval(() => {
     const dy = target.y - steve.location.y;
     const dz = target.z - steve.location.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-    if (target.type === "axe") {
-      const entity = world.getEntity(target.entityId);
-      if (!entity) {
-        steveTargets.delete(steveId);
-        continue;
-      }
-
-      if (dist < 2) {
-        const comp = entity.getComponent("item");
-        if (comp) {
-          const axeType = comp.itemStack.typeId;
-          steve.setDynamicProperty("axe_type", axeType);
-          try {
-            steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axeType, 1));
-          } catch (e) {}
-          entity.remove();
-          steveTargets.delete(steveId);
-          const players = world.getPlayers();
-          if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор! Теперь буду рубить им.");
-        }
-      } else {
-        const impulse = 0.1;
-        steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
-      }
-      continue;
-    }
 
     if (dist < 2.5) {
       const block = steve.dimension.getBlock(target);
@@ -245,9 +176,6 @@ system.runInterval(() => {
         }
       }
       steveTargets.delete(steveId);
-    } else {
-      const impulse = 0.1;
-      steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
     }
   }
 }, 5);
