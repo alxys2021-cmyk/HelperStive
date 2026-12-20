@@ -1,4 +1,5 @@
 import { world, system, ItemStack } from "@minecraft/server";
+import { ActionFormData } from "@minecraft/server-ui";
 
 const STEVE_ID = "myaddon:steve_helper";
 const LOG_TYPES = [
@@ -12,10 +13,6 @@ const AXE_TYPES = [
 ];
 
 const steveTargets = new Map();
-
-function getOverworld() {
-  return world.getDimension("overworld");
-}
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -36,17 +33,80 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       z: player.location.z + 2
     });
     steve.nameTag = "§aСтив-Помощник";
-    player.sendMessage("§a[Стив] Привет! Бросай мне топор — я буду рубить дерево.");
+    player.sendMessage("§a[Стив] Привет! Бросай мне топор или нажми на меня, чтобы открыть меню.");
   }
 });
 
-// ==================== ПОДБОР ТОПОРА (ЧЕРЕЗ ТИКЕР) ====================
+// ==================== МЕНЮ ПРИ КЛИКЕ НА СТИВА ====================
+world.afterEvents.playerInteractWithEntity.subscribe((eventData) => {
+  const player = eventData.player;
+  const entity = eventData.target;
+
+  if (entity.typeId !== STEVE_ID) return;
+
+  const form = new ActionFormData()
+    .title("§aСтив-Помощник")
+    .body("Чем займёмся?")
+    .button("§eИди добудь дерева")
+    .button("§cОтмена");
+
+  form.show(player).then((response) => {
+    if (response.canceled || response.selection === undefined) return;
+    if (response.selection === 0) {
+      findAndChopTree(player, entity);
+    }
+  });
+});
+
+// ==================== ПОИСК ДЕРЕВА И ЗАПУСК ====================
+function findAndChopTree(player, steve) {
+  let bestLog = null;
+  let bestDist = 1000;
+
+  for (let dx = -20; dx <= 20; dx++) {
+    for (let dy = -5; dy <= 10; dy++) {
+      for (let dz = -20; dz <= 20; dz++) {
+        const bx = Math.floor(steve.location.x) + dx;
+        const by = Math.floor(steve.location.y) + dy;
+        const bz = Math.floor(steve.location.z) + dz;
+        const b = player.dimension.getBlock({ x: bx, y: by, z: bz });
+        if (b && LOG_TYPES.includes(b.typeId)) {
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestLog = { x: bx, y: by, z: bz, type: b.typeId };
+          }
+        }
+      }
+    }
+  }
+
+  if (!bestLog) {
+    player.sendMessage("§c[Стив] Я не вижу дерева рядом!");
+    return;
+  }
+
+  steveTargets.set(steve.id, {
+    type: "log",
+    x: bestLog.x,
+    y: bestLog.y,
+    z: bestLog.z,
+    logType: bestLog.type
+  });
+
+  try {
+    steve.navigateTo({ x: bestLog.x, y: bestLog.y, z: bestLog.z }, { speedMultiplier: 1.2 });
+  } catch (e) {}
+
+  player.sendMessage("§a[Стив] Иду рубить дерево!");
+}
+
+// ==================== ПОДБОР ТОПОРА (ТИКЕР) ====================
 system.runInterval(() => {
-  const dim = getOverworld();
+  const dim = world.getDimension("overworld");
   const steves = dim.getEntities({ type: STEVE_ID });
 
   for (const steve of steves) {
-    // Если у Стива уже есть топор — пропускаем
     if (steve.getDynamicProperty("axe_type")) continue;
 
     const items = dim.getEntities({
@@ -73,9 +133,9 @@ system.runInterval(() => {
       }
     }
   }
-}, 20); // раз в секунду
+}, 20);
 
-// ==================== РУБКА ДЕРЕВА ====================
+// ==================== РУБКА ДЕРЕВА (КОГДА ИГРОК ЛОМАЕТ) ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   const player = eventData.player;
   const block = eventData.block;
