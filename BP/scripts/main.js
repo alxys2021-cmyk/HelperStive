@@ -174,13 +174,27 @@ function handleToolUse(player, item, providedBlock = null) {
   const bz = block.z ?? block.location?.z;
   if (bx === undefined || by === undefined || bz === undefined) return true;
 
+  try { steve.clearVelocity(); } catch (e) {}
+
+  const targetX = bx + 0.5;
+  const targetY = by + 1;
+  const targetZ = bz + 0.5;
+
+  let navOk = false;
+  try {
+    steve.navigateTo({ x: targetX, y: targetY, z: targetZ }, { speedMultiplier: 1.2 });
+    navOk = true;
+  } catch (e) {}
+
   steveTasks.set(steve.id, {
     type: isWand ? "walk" : "break",
-    x: bx + 0.5,
-    y: by + 1,
-    z: bz + 0.5,
+    x: targetX,
+    y: targetY,
+    z: targetZ,
     blockPos: { x: bx, y: by, z: bz },
-    phase: "move"
+    phase: "move",
+    navOk,
+    lastNavRetry: now
   });
   steveStuck.delete(steve.id);
 
@@ -316,14 +330,37 @@ system.runInterval(() => {
           curSpeed = Math.sqrt(v.x * v.x + v.z * v.z);
         } catch (e) {}
 
-        const factor = Math.min(1, hdist / 3);
-        const impulse = 0.10 * factor;
-        const nx = hdist > 0.001 ? dx / hdist : 0;
-        const nz = hdist > 0.001 ? dz / hdist : 0;
+        if (task.navOk && curSpeed > 0.05) {
+          // Навигация работает — анимация ходьбы пойдёт сама
+        } else {
+          if (now - task.lastNavRetry > 1500) {
+            task.lastNavRetry = now;
+            try {
+              steve.navigateTo({ x: task.x, y: task.y, z: task.z }, { speedMultiplier: 1.2 });
+            } catch (e) {}
+          }
 
-        if (curSpeed < 0.32 || hdist < 2) {
+          const factor = Math.min(1, hdist / 3);
+          const impulse = 0.10 * factor;
+          const nx = hdist > 0.001 ? dx / hdist : 0;
+          const nz = hdist > 0.001 ? dz / hdist : 0;
+
+          if (curSpeed < 0.32 || hdist < 2) {
+            try {
+              steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
+            } catch (e) {}
+          }
+        }
+
+        // Пыль из-под ног
+        if (now - (task.lastDust || 0) > 200 && curSpeed > 0.05) {
+          task.lastDust = now;
           try {
-            steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
+            steve.dimension.spawnParticle("minecraft:basic_smoke_particle", {
+              x: steve.location.x + (Math.random() - 0.5) * 0.4,
+              y: steve.location.y + 0.1,
+              z: steve.location.z + (Math.random() - 0.5) * 0.4
+            });
           } catch (e) {}
         }
 
@@ -334,6 +371,8 @@ system.runInterval(() => {
             Math.pow(steve.location.x - st.x, 2) + Math.pow(steve.location.z - st.z, 2)
           );
           if (moved < 0.35 && hdist > 2) {
+            const nx = hdist > 0.001 ? dx / hdist : 0;
+            const nz = hdist > 0.001 ? dz / hdist : 0;
             try {
               steve.applyImpulse({ x: nx * 0.12, y: 0.30, z: nz * 0.12 });
             } catch (e) {}
