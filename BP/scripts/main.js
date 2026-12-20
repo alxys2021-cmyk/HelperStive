@@ -11,7 +11,30 @@ const AXE_TYPES = [
   "minecraft:golden_axe", "minecraft:diamond_axe", "minecraft:netherite_axe"
 ];
 
-const steveTargets = new Map(); // steveId -> { type, x, y, z, logType, entityId }
+const steveTargets = new Map();
+
+// ==================== СОХРАНЕНИЕ ПРОГРЕССА ====================
+function saveSteveProgress(steve) {
+  const axe = steve.getDynamicProperty("axe_type") || "";
+  const wood = steve.getDynamicProperty("wood_count") || 0;
+  world.setDynamicProperty("steve_saved_axe", axe);
+  world.setDynamicProperty("steve_saved_wood", wood);
+}
+
+function loadSteveProgress(steve) {
+  const axe = world.getDynamicProperty("steve_saved_axe");
+  const wood = world.getDynamicProperty("steve_saved_wood");
+  
+  if (axe) {
+    steve.setDynamicProperty("axe_type", axe);
+    try {
+      steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axe, 1));
+    } catch (e) {}
+  }
+  if (wood) {
+    steve.setDynamicProperty("wood_count", wood);
+  }
+}
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -31,7 +54,18 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       z: player.location.z + 2
     });
     steve.nameTag = "§aСтив-Помощник";
+    loadSteveProgress(steve);
     player.sendMessage("§a[Стив] Привет! Бросай мне топор — я буду рубить дерево.");
+  }
+});
+
+// ==================== УДАЛЕНИЕ ПРИ ВЫХОДЕ (С СОХРАНЕНИЕМ) ====================
+world.afterEvents.playerLeave.subscribe((eventData) => {
+  const overworld = world.getDimension("overworld");
+  const steves = overworld.getEntities({ type: STEVE_ID });
+  for (const steve of steves) {
+    saveSteveProgress(steve);
+    steve.remove();
   }
 });
 
@@ -93,7 +127,6 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
-  // Ищем ближайшее бревно, исключая сломанное игроком
   let bestLog = null;
   let bestDist = 1000;
   for (let dx = -12; dx <= 12; dx++) {
@@ -150,11 +183,9 @@ system.runInterval(() => {
     const dz = target.z - steve.location.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-    // --- ЦЕЛЬ: ТОПОР ---
     if (target.type === "axe") {
       const entity = world.getEntity(target.entityId);
       if (!entity) {
-        // Топор уже исчез (подобран) — идём дальше
         steveTargets.delete(steveId);
         continue;
       }
@@ -179,7 +210,6 @@ system.runInterval(() => {
       continue;
     }
 
-    // --- ЦЕЛЬ: БРЕВНО ---
     if (dist < 2.5) {
       const block = steve.dimension.getBlock(target);
       if (block && LOG_TYPES.includes(block.typeId)) {
