@@ -3,25 +3,33 @@
   "minecraft:client_entity": {
     "description": {
       "identifier": "myaddon:steve_helper",
-      "materials": { "default": "entity_alphatest" },
-      "textures": { "default": "textures/entity/steve_helper" },
-      "geometry": { "default": "geometry.humanoid.custom" },
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/steve_helper"
+      },
+      "geometry": {
+        "default": "geometry.humanoid.custom"
+      },
       "animations": {
-        "move": "animation.humanoid.move",
-        "look_at_target": "animation.common.look_at_target",
-        "bob": "animation.humanoid.bob"
+        "move": "animation.humanoid.move.v1.0",
+        "look_at_target": "animation.common.look_at_target"
       },
       "scripts": {
         "pre_animation": [
-          "variable.tcos0 = (Math.cos(query.modified_distance_moved * 38.17) * query.ground_speed * 4.0) * 57.3;"
+          "variable.tcos0 = (math.cos(query.modified_distance_moved * 38.17) * query.modified_move_speed) * 57.3;"
         ],
         "animate": [
           "look_at_target",
-          { "move": "query.ground_speed > 0.02" },
-          { "bob": "query.ground_speed > 0.02" }
+          {
+            "move": "query.modified_move_speed > 0.01"
+          }
         ]
       },
-      "render_controllers": ["controller.render.default"]
+      "render_controllers": [
+        "controller.render.default"
+      ]
     }
   }
 }
