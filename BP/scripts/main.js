@@ -9,34 +9,38 @@ const LOG_TYPES = [
 
 const steveTargets = new Map();
 
-// ==================== СПАВН ====================
+// ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
-  const dim = player.dimension;
 
-  try {
-    const nearby = dim.getEntities({
-      location: player.location,
-      maxDistance: 40,
-      type: STEVE_ID
-    });
+  system.run(() => {
+    player.sendMessage("§a[Стив] Мод загружен!");
 
-    if (nearby.length === 0) {
-      const steve = dim.spawnEntity(STEVE_ID, {
-        x: player.location.x + 2,
-        y: player.location.y,
-        z: player.location.z + 2
+    try {
+      const dim = player.dimension;
+      const nearby = dim.getEntities({
+        location: player.location,
+        maxDistance: 40,
+        type: STEVE_ID
       });
-      steve.nameTag = "§aСтив-Помощник";
-      player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу.");
+
+      if (nearby.length === 0) {
+        const steve = dim.spawnEntity(STEVE_ID, {
+          x: player.location.x + 2,
+          y: player.location.y,
+          z: player.location.z + 2
+        });
+        steve.nameTag = "§aСтив-Помощник";
+        player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу рубить.");
+      }
+    } catch (e) {
+      player.sendMessage("§c[Ошибка спавна] " + e.message);
     }
-  } catch (e) {
-    player.sendMessage("§c[Ошибка спавна] " + e.message);
-  }
+  });
 });
 
-// ==================== ТИКЕР ====================
+// ==================== ГЛАВНЫЙ ТИКЕР ====================
 system.runInterval(() => {
   try {
     const dim = world.getDimension("overworld");
@@ -46,7 +50,7 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. Есть цель — идём к ней
+      // 1. Если есть цель — идём к ней
       if (steveTargets.has(steve.id)) {
         const target = steveTargets.get(steve.id);
         const dx = target.x - steve.location.x;
@@ -113,7 +117,7 @@ system.runInterval(() => {
   } catch (e) {}
 }, 10);
 
-// ==================== ЛОМАНИЕ ДЕРЕВА ====================
+// ==================== КОГДА ИГРОК ЛОМАЕТ БРЕВНО ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   try {
     const player = eventData.player;
