@@ -3,14 +3,12 @@ import { world, system, ItemStack } from "@minecraft/server";
 console.warn("§a[Стив] Скрипт загружен (console.warn)!");
 
 const STEVE_ID = "myaddon:steve_helper";
-const LOG_TYPES = [
-  "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log",
-  "minecraft:jungle_log", "minecraft:acacia_log", "minecraft:dark_oak_log",
-  "minecraft:mangrove_log", "minecraft:cherry_log"
+const AXE_TYPES = [
+  "minecraft:wooden_axe", "minecraft:stone_axe", "minecraft:iron_axe",
+  "minecraft:golden_axe", "minecraft:diamond_axe", "minecraft:netherite_axe"
 ];
 
-const steveTargets = new Map();
-const lookTimers = new Map(); // playerId -> startTime (когда начал смотреть)
+const lookTimers = new Map();
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -38,7 +36,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
           z: player.location.z + 1
         });
         steve.nameTag = "§aСтив-Помощник";
-        player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу рубить.");
+        player.sendMessage("§a[Стив] Привет! Бросай мне топор — я подберу.");
       }
 
       system.runTimeout(() => {
@@ -70,48 +68,40 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. Если есть цель — идём к ней
-      if (steveTargets.has(steve.id)) {
-        const target = steveTargets.get(steve.id);
-        const dx = target.x - steve.location.x;
-        const dy = target.y - steve.location.y;
-        const dz = target.z - steve.location.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      // 1. ПОДБОР ТОПОРА (все сущности рядом)
+      if (!steve.getDynamicProperty("axe_type")) {
+        const entities = dim.getEntities({
+          location: steve.location,
+          maxDistance: 7
+        });
 
-        if (dist < 2.5) {
-          const block = steve.dimension.getBlock(target);
-          if (block && LOG_TYPES.includes(block.typeId)) {
-            block.setType("minecraft:air");
+        for (const entity of entities) {
+          if (entity.id === steve.id) continue;
+          if (entity.typeId === "minecraft:player") continue;
 
-            let count = steve.getDynamicProperty("wood_count") || 0;
-            count++;
-            steve.setDynamicProperty("wood_count", count);
-
-            if (players.length > 0) players[0].sendMessage(`§a[Стив] Срубил бревно! (${count}/10)`);
-
-            if (count >= 10 && players.length > 0) {
-              const owner = players[0];
-              const item = new ItemStack(target.logType, 10);
-              try {
-                owner.getComponent("inventory").container.addItem(item);
-                owner.sendMessage("§a[Стив] Собрал 10 брёвен! Держи!");
-              } catch (e) {
-                owner.dimension.spawnItem(item, owner.location);
-              }
-              steve.setDynamicProperty("wood_count", 0);
-            }
+          let itemComp = null;
+          try { itemComp = entity.getComponent("minecraft:item"); } catch (e) {}
+          if (!itemComp) {
+            try { itemComp = entity.getComponent("item"); } catch (e) {}
           }
-          steveTargets.delete(steve.id);
-        } else {
-          const impulse = 0.15;
+          if (!itemComp) continue;
+
+          const type = itemComp.itemStack.typeId;
+          if (!AXE_TYPES.includes(type)) continue;
+
+          steve.setDynamicProperty("axe_type", type);
           try {
-            steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
+            steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
           } catch (e) {}
+          entity.remove();
+
+          world.setDynamicProperty("steve_axe", type);
+          if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор!");
+          break;
         }
-        continue;
       }
 
-      // 2. Следование за игроком (если дальше 5 блоков)
+      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (если дальше 5 блоков)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -124,17 +114,22 @@ system.runInterval(() => {
       }
 
       if (nearestDist > 5) {
-        const dx = nearest.location.x - steve.location.x;
-        const dy = nearest.location.y - steve.location.y;
-        const dz = nearest.location.z - steve.location.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-        const impulse = 0.12;
+        // Пытаемся через navigateTo
         try {
-          steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
-        } catch (e) {}
+          steve.navigateTo(nearest.location, { speedMultiplier: 1.2 });
+        } catch (e) {
+          // fallback — импульс
+          const dx = nearest.location.x - steve.location.x;
+          const dy = nearest.location.y - steve.location.y;
+          const dz = nearest.location.z - steve.location.z;
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+          try {
+            steve.applyImpulse({ x: (dx / dist) * 0.2, y: 0, z: (dz / dist) * 0.2 });
+          } catch (e) {}
+        }
       }
 
-      // 3. Поворот к игроку, если он смотрит на Стива > 5 сек
+      // 3. ПОВОРОТ К ИГРОКУ (если смотрит > 5 сек)
       for (const p of players) {
         const toSteve = {
           x: steve.location.x - p.location.x,
@@ -144,11 +139,9 @@ system.runInterval(() => {
         const distToSteve = Math.sqrt(toSteve.x**2 + toSteve.y**2 + toSteve.z**2);
         if (distToSteve > 30) continue;
 
-        // Вектор взгляда игрока
         const view = p.getViewDirection();
         const dot = (toSteve.x * view.x + toSteve.y * view.y + toSteve.z * view.z) / (distToSteve || 1);
 
-        // Если игрок смотрит примерно на Стива (dot > 0.9 — угол < 25°)
         if (dot > 0.9) {
           const now = Date.now();
           if (!lookTimers.has(p.id)) {
@@ -156,7 +149,6 @@ system.runInterval(() => {
           } else {
             const elapsed = now - lookTimers.get(p.id);
             if (elapsed >= 5000) {
-              // Стив поворачивается к игроку (телепорт с поворотом)
               const dx = p.location.x - steve.location.x;
               const dz = p.location.z - steve.location.z;
               const yaw = Math.atan2(-dx, dz) * (180 / Math.PI);
@@ -173,53 +165,3 @@ system.runInterval(() => {
     }
   } catch (e) {}
 }, 10);
-
-// ==================== КОГДА ИГРОК ЛОМАЕТ БРЕВНО ====================
-world.afterEvents.playerBreakBlock.subscribe((eventData) => {
-  try {
-    const player = eventData.player;
-    const block = eventData.block;
-
-    if (!LOG_TYPES.includes(block.typeId)) return;
-
-    const steves = player.dimension.getEntities({
-      location: player.location,
-      maxDistance: 30,
-      type: STEVE_ID
-    });
-    if (steves.length === 0) return;
-
-    const steve = steves[0];
-
-    let bestLog = null;
-    let bestDist = 1000;
-    for (let dx = -12; dx <= 12; dx++) {
-      for (let dy = -3; dy <= 6; dy++) {
-        for (let dz = -12; dz <= 12; dz++) {
-          const bx = Math.floor(steve.location.x) + dx;
-          const by = Math.floor(steve.location.y) + dy;
-          const bz = Math.floor(steve.location.z) + dz;
-          const b = player.dimension.getBlock({ x: bx, y: by, z: bz });
-          if (b && LOG_TYPES.includes(b.typeId)) {
-            if (bx === block.x && by === block.y && bz === block.z) continue;
-            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestLog = { x: bx, y: by, z: bz, type: b.typeId };
-            }
-          }
-        }
-      }
-    }
-
-    if (!bestLog) return;
-
-    steveTargets.set(steve.id, {
-      type: "log",
-      x: bestLog.x,
-      y: bestLog.y,
-      z: bestLog.z,
-      logType: bestLog.type
-    });
-  } catch (e) {}
-});
