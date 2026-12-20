@@ -11,7 +11,7 @@ const LOG_TYPES = [
 
 const steveTargets = new Map();
 
-// ==================== СПАВН ПРИ ВХОДЕ ====================
+// ==================== СПАВН ПРИ ВХОДЕ (ПРИНУДИТЕЛЬНЫЙ) ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
@@ -21,13 +21,21 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
 
     try {
       const dim = player.dimension;
-      const nearby = dim.getEntities({
-        location: player.location,
-        maxDistance: 40,
-        type: STEVE_ID
-      });
 
-      if (nearby.length === 0) {
+      // Ищем ВСЕХ Стивов в мире
+      const allSteves = dim.getEntities({ type: STEVE_ID });
+
+      if (allSteves.length > 0) {
+        // Телепортируем первого Стива к игроку
+        const steve = allSteves[0];
+        steve.teleport({
+          x: player.location.x + 2,
+          y: player.location.y,
+          z: player.location.z + 2
+        });
+        player.sendMessage("§a[Стив] Я здесь!");
+      } else {
+        // Стива нет — спавним
         const steve = dim.spawnEntity(STEVE_ID, {
           x: player.location.x + 2,
           y: player.location.y,
@@ -38,6 +46,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       }
     } catch (e) {
       player.sendMessage("§c[Ошибка спавна] " + e.message);
+      console.warn("§c[Стив] Ошибка спавна: " + e.message);
     }
   });
 });
