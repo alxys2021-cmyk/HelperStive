@@ -68,19 +68,23 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. ПОДБОР ТОПОРА (через typeId === "minecraft:item")
+      // 1. ПОДБОР ТОПОРА
       if (!steve.getDynamicProperty("axe_type")) {
         const entities = dim.getEntities({
           location: steve.location,
-          maxDistance: 10
+          maxDistance: 7
         });
 
         for (const entity of entities) {
           if (entity.id === steve.id) continue;
           if (entity.typeId === "minecraft:player") continue;
-          if (entity.typeId !== "minecraft:item") continue;
 
-          // Пытаемся получить компонент item
+          let isItem = false;
+          try {
+            if (entity.typeId === "minecraft:item") isItem = true;
+          } catch (e) {}
+          if (!isItem) continue;
+
           let itemComp = null;
           try { itemComp = entity.getComponent("minecraft:item"); } catch (e) {}
           if (!itemComp) {
@@ -103,7 +107,7 @@ system.runInterval(() => {
         }
       }
 
-      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (плавно через applyImpulse)
+      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (через navigateTo)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -116,16 +120,12 @@ system.runInterval(() => {
       }
 
       if (nearestDist > 5) {
-        const dx = nearest.location.x - steve.location.x;
-        const dy = nearest.location.y - steve.location.y;
-        const dz = nearest.location.z - steve.location.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
         try {
-          steve.applyImpulse({ x: (dx / dist) * 0.2, y: 0, z: (dz / dist) * 0.2 });
+          steve.navigateTo(nearest.location, { speedMultiplier: 1.2 });
         } catch (e) {}
       }
 
-      // 3. ПОВОРОТ К ИГРОКУ (если смотрит > 5 сек)
+      // 3. ПОВОРОТ К ИГРОКУ (только если смотрит > 5 сек)
       for (const p of players) {
         const toSteve = {
           x: steve.location.x - p.location.x,
