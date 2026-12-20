@@ -22,12 +22,7 @@ function saveSteve(steve) {
 function loadSteve(steve) {
   const axe = world.getDynamicProperty("steve_axe");
   const wood = world.getDynamicProperty("steve_wood");
-  if (axe) {
-    steve.setDynamicProperty("axe_type", axe);
-    try {
-      steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axe, 1));
-    } catch (e) {}
-  }
+  if (axe) steve.setDynamicProperty("axe_type", axe);
   if (wood) steve.setDynamicProperty("wood_count", wood);
 }
 
@@ -51,18 +46,18 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
     });
     steve.nameTag = "§aСтив-Помощник";
     loadSteve(steve);
-    player.sendMessage("§a[Стив] Привет! Я следую за тобой. Ломай дерево — я помогу.");
+    player.sendMessage("§a[Стив] Привет! Я следую за тобой.");
   }
 });
 
-// ==================== СЛЕДОВАНИЕ ЗА ИГРОКОМ + ПОДБОР ТОПОРА ====================
+// ==================== ГЛАВНЫЙ ТИКЕР (СЛЕДОВАНИЕ + ПОДБОР + ЛОМАНИЕ) ====================
 system.runInterval(() => {
   const dim = world.getDimension("overworld");
   const steves = dim.getEntities({ type: STEVE_ID });
   const players = world.getPlayers();
 
   for (const steve of steves) {
-    // Подбор топора (если ещё нет)
+    // 1. Подбор топора (если ещё нет)
     if (!steve.getDynamicProperty("axe_type")) {
       const items = dim.getEntities({
         location: steve.location,
@@ -88,8 +83,50 @@ system.runInterval(() => {
       }
     }
 
-    // Следование за игроком (если нет активной цели)
-    if (!steveTargets.has(steve.id) && players.length > 0) {
+    // 2. Если есть активная цель (ломание дерева) — идём к ней
+    if (steveTargets.has(steve.id)) {
+      const target = steveTargets.get(steve.id);
+      const dx = target.x - steve.location.x;
+      const dy = target.y - steve.location.y;
+      const dz = target.z - steve.location.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+
+      if (dist < 2.5) {
+        const block = steve.dimension.getBlock(target);
+        if (block && LOG_TYPES.includes(block.typeId)) {
+          block.setType("minecraft:air");
+
+          let count = steve.getDynamicProperty("wood_count") || 0;
+          count++;
+          steve.setDynamicProperty("wood_count", count);
+          saveSteve(steve);
+
+          if (players.length > 0) players[0].sendMessage(`§a[Стив] Срубил бревно! (${count}/10)`);
+
+          if (count >= 10 && players.length > 0) {
+            const owner = players[0];
+            const item = new ItemStack(target.logType, 10);
+            try {
+              owner.getComponent("inventory").container.addItem(item);
+              owner.sendMessage("§a[Стив] Собрал 10 брёвен! Держи!");
+            } catch (e) {
+              owner.dimension.spawnItem(item, owner.location);
+            }
+            steve.setDynamicProperty("wood_count", 0);
+            saveSteve(steve);
+          }
+        }
+        steveTargets.delete(steve.id);
+      } else {
+        // Идём к цели импульсами
+        const impulse = 0.15;
+        steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
+      }
+      continue;
+    }
+
+    // 3. Следование за игроком (если нет цели)
+    if (players.length > 0) {
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -102,13 +139,16 @@ system.runInterval(() => {
       }
 
       if (nearestDist > 5) {
-        try {
-          steve.navigateTo(nearest.location, { speedMultiplier: 1.0 });
-        } catch (e) {}
+        const dx = nearest.location.x - steve.location.x;
+        const dy = nearest.location.y - steve.location.y;
+        const dz = nearest.location.z - steve.location.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+        const impulse = 0.12;
+        steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
       }
     }
   }
-}, 20);
+}, 10); // каждые 0.5 сек
 
 // ==================== КОГДА ИГРОК ЛОМАЕТ БРЕВНО ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
@@ -126,11 +166,12 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
+  // Ищем ближайшее бревно (не то, что сломал игрок)
   let bestLog = null;
   let bestDist = 1000;
-  for (let dx = -20; dx <= 20; dx++) {
-    for (let dy = -5; dy <= 10; dy++) {
-      for (let dz = -20; dz <= 20; dz++) {
+  for (let dx = -12; dx <= 12; dx++) {
+    for (let dy = -3; dy <= 6; dy++) {
+      for (let dz = -12; dz <= 12; dz++) {
         const bx = Math.floor(steve.location.x) + dx;
         const by = Math.floor(steve.location.y) + dy;
         const bz = Math.floor(steve.location.z) + dz;
@@ -156,63 +197,4 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
     z: bestLog.z,
     logType: bestLog.type
   });
-
-  try {
-    steve.navigateTo({ x: bestLog.x, y: bestLog.y, z: bestLog.z }, { speedMultiplier: 1.2 });
-  } catch (e) {}
 });
-
-// ==================== ТИКЕР ЛОМАНИЯ ====================
-system.runInterval(() => {
-  for (const [steveId, target] of steveTargets.entries()) {
-    const steve = world.getEntity(steveId);
-    if (!steve) {
-      steveTargets.delete(steveId);
-      continue;
-    }
-
-    const dx = target.x - steve.location.x;
-    const dy = target.y - steve.location.y;
-    const dz = target.z - steve.location.z;
-    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-    if (dist < 2.5) {
-      const block = steve.dimension.getBlock(target);
-      if (block && LOG_TYPES.includes(block.typeId)) {
-        block.setType("minecraft:air");
-
-        let count = steve.getDynamicProperty("wood_count") || 0;
-        count++;
-        steve.setDynamicProperty("wood_count", count);
-        saveSteve(steve);
-
-        const players = world.getPlayers();
-        let owner = players[0];
-        let ownerDist = 1000;
-        for (const p of players) {
-          const pd = Math.sqrt(
-            Math.pow(p.location.x - steve.location.x, 2) +
-            Math.pow(p.location.y - steve.location.y, 2) +
-            Math.pow(p.location.z - steve.location.z, 2)
-          );
-          if (pd < ownerDist) { ownerDist = pd; owner = p; }
-        }
-
-        if (owner) owner.sendMessage(`§a[Стив] Срубил бревно! (${count}/10)`);
-
-        if (count >= 10 && owner) {
-          const item = new ItemStack(target.logType, 10);
-          try {
-            owner.getComponent("inventory").container.addItem(item);
-            owner.sendMessage("§a[Стив] Собрал 10 брёвен! Держи!");
-          } catch (e) {
-            owner.dimension.spawnItem(item, owner.location);
-          }
-          steve.setDynamicProperty("wood_count", 0);
-          saveSteve(steve);
-        }
-      }
-      steveTargets.delete(steveId);
-    }
-  }
-}, 5);
