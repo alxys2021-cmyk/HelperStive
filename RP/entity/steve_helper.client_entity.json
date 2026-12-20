@@ -13,22 +13,17 @@
         "default": "geometry.humanoid.custom"
       },
       "animations": {
-        "move.arms": "animation.player.move.arms",
-        "move.legs": "animation.player.move.legs",
+        "move": "animation.humanoid.move.v1.0",
         "look_at_target": "animation.common.look_at_target"
       },
       "scripts": {
         "pre_animation": [
-          "variable.anim_speed = query.modified_move_speed > 0.01 ? query.modified_move_speed : math.min(query.ground_speed * 0.25, 1.0);",
-          "variable.tcos0 = (math.cos(query.modified_distance_moved * 38.17) * variable.anim_speed) * 57.3;"
+          "variable.tcos0 = (math.cos(query.modified_distance_moved * 38.17) * 57.3);"
         ],
         "animate": [
           "look_at_target",
           {
-            "move.arms": "variable.anim_speed > 0.05"
-          },
-          {
-            "move.legs": "variable.anim_speed > 0.05"
+            "move": "query.modified_distance_moved > 0.001"
           }
         ]
       },
