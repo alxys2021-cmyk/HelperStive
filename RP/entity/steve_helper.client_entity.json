@@ -12,7 +12,7 @@
       },
       "scripts": {
         "animate": [
-          { "move": "query.modified_move_speed" },
+          { "move": "query.ground_speed > 0.1" },
           "look_at_target"
         ]
       },
