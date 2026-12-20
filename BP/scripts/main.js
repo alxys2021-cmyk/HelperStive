@@ -51,40 +51,60 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
     });
     steve.nameTag = "§aСтив-Помощник";
     loadSteve(steve);
-    player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу рубить.");
+    player.sendMessage("§a[Стив] Привет! Я следую за тобой. Ломай дерево — я помогу.");
   }
 });
 
-// ==================== ПОДБОР ТОПОРА ====================
+// ==================== СЛЕДОВАНИЕ ЗА ИГРОКОМ + ПОДБОР ТОПОРА ====================
 system.runInterval(() => {
   const dim = world.getDimension("overworld");
   const steves = dim.getEntities({ type: STEVE_ID });
+  const players = world.getPlayers();
 
   for (const steve of steves) {
-    if (steve.getDynamicProperty("axe_type")) continue;
+    // Подбор топора (если ещё нет)
+    if (!steve.getDynamicProperty("axe_type")) {
+      const items = dim.getEntities({
+        location: steve.location,
+        maxDistance: 7,
+        type: "minecraft:item"
+      });
 
-    const items = dim.getEntities({
-      location: steve.location,
-      maxDistance: 7,
-      type: "minecraft:item"
-    });
+      for (const itemEntity of items) {
+        const comp = itemEntity.getComponent("item");
+        if (!comp) continue;
+        const type = comp.itemStack.typeId;
 
-    for (const itemEntity of items) {
-      const comp = itemEntity.getComponent("item");
-      if (!comp) continue;
-      const type = comp.itemStack.typeId;
+        if (AXE_TYPES.includes(type)) {
+          steve.setDynamicProperty("axe_type", type);
+          try {
+            steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
+          } catch (e) {}
+          itemEntity.remove();
+          saveSteve(steve);
+          if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор!");
+          break;
+        }
+      }
+    }
 
-      if (AXE_TYPES.includes(type)) {
-        steve.setDynamicProperty("axe_type", type);
+    // Следование за игроком (если нет активной цели)
+    if (!steveTargets.has(steve.id) && players.length > 0) {
+      let nearest = players[0];
+      let nearestDist = 1000;
+      for (const p of players) {
+        const d = Math.sqrt(
+          Math.pow(p.location.x - steve.location.x, 2) +
+          Math.pow(p.location.y - steve.location.y, 2) +
+          Math.pow(p.location.z - steve.location.z, 2)
+        );
+        if (d < nearestDist) { nearestDist = d; nearest = p; }
+      }
+
+      if (nearestDist > 5) {
         try {
-          steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
+          steve.navigateTo(nearest.location, { speedMultiplier: 1.0 });
         } catch (e) {}
-        itemEntity.remove();
-        saveSteve(steve);
-
-        const players = world.getPlayers();
-        if (players.length > 0) players[0].sendMessage(`§a[Стив] Подобрал топор!`);
-        break;
       }
     }
   }
@@ -106,7 +126,6 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
-  // Ищем ствол дерева (брёвна) в радиусе 20 блоков от Стива
   let bestLog = null;
   let bestDist = 1000;
   for (let dx = -20; dx <= 20; dx++) {
@@ -143,7 +162,7 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   } catch (e) {}
 });
 
-// ==================== ТИКЕР: ЛОМАНИЕ ====================
+// ==================== ТИКЕР ЛОМАНИЯ ====================
 system.runInterval(() => {
   for (const [steveId, target] of steveTargets.entries()) {
     const steve = world.getEntity(steveId);
