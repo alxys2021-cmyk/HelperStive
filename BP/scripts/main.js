@@ -11,7 +11,7 @@ const AXE_TYPES = [
   "minecraft:golden_axe", "minecraft:diamond_axe", "minecraft:netherite_axe"
 ];
 
-const steveTargets = new Map(); // steveId -> target {x,y,z,type}
+const steveTargets = new Map(); // steveId -> { type, x, y, z, logType, entityId }
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -44,36 +44,40 @@ world.afterEvents.itemDropped.subscribe((eventData) => {
 
   const steves = source.dimension.getEntities({
     location: source.location,
-    maxDistance: 10,
+    maxDistance: 7,
     type: STEVE_ID
   });
   if (steves.length === 0) return;
 
   const steve = steves[0];
 
-  // Удаляем выпавший предмет с земли
   const droppedItems = source.dimension.getEntities({
     location: source.location,
-    maxDistance: 5,
+    maxDistance: 7,
     type: "minecraft:item"
   });
+  let targetItem = null;
   for (const e of droppedItems) {
     const comp = e.getComponent("item");
     if (comp && comp.itemStack.typeId === item.typeId) {
-      e.remove();
+      targetItem = e;
       break;
     }
   }
 
-  // Сохраняем топор и показываем в руке
-  steve.setDynamicProperty("axe_type", item.typeId);
-  try {
-    steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(item.typeId, 1));
-  } catch (e) {}
-  source.sendMessage(`§a[Стив] Я подобрал ${item.typeId.replace("minecraft:", "")}!`);
+  if (targetItem) {
+    steveTargets.set(steve.id, {
+      type: "axe",
+      x: targetItem.location.x,
+      y: targetItem.location.y,
+      z: targetItem.location.z,
+      entityId: targetItem.id
+    });
+    source.sendMessage("§a[Стив] Вижу топор! Иду подбирать...");
+  }
 });
 
-// ==================== РУБКА ДЕРЕВА (ЗАПУСК ЦЕЛИ) ====================
+// ==================== РУБКА ДЕРЕВА ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   const player = eventData.player;
   const block = eventData.block;
@@ -89,17 +93,18 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
-  // Ищем ближайшее бревно
+  // Ищем ближайшее бревно, исключая сломанное игроком
   let bestLog = null;
   let bestDist = 1000;
-  for (let dx = -10; dx <= 10; dx++) {
+  for (let dx = -12; dx <= 12; dx++) {
     for (let dy = -3; dy <= 6; dy++) {
-      for (let dz = -10; dz <= 10; dz++) {
+      for (let dz = -12; dz <= 12; dz++) {
         const bx = Math.floor(steve.location.x) + dx;
         const by = Math.floor(steve.location.y) + dy;
         const bz = Math.floor(steve.location.z) + dz;
         const b = player.dimension.getBlock({ x: bx, y: by, z: bz });
         if (b && LOG_TYPES.includes(b.typeId)) {
+          if (bx === block.x && by === block.y && bz === block.z) continue;
           const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
           if (dist < bestDist) {
             bestDist = dist;
@@ -112,14 +117,17 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   if (!bestLog) return;
 
-  // Запоминаем цель
-  steveTargets.set(steve.id, bestLog);
+  steveTargets.set(steve.id, {
+    type: "log",
+    x: bestLog.x,
+    y: bestLog.y,
+    z: bestLog.z,
+    logType: bestLog.type
+  });
 
-  // Команда идти к дереву (навигация)
   try {
     steve.navigateTo({ x: bestLog.x, y: bestLog.y, z: bestLog.z }, { speedMultiplier: 1.2 });
   } catch (e) {
-    // fallback: импульс
     const dx = bestLog.x - steve.location.x;
     const dy = bestLog.y - steve.location.y;
     const dz = bestLog.z - steve.location.z;
@@ -128,7 +136,7 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   }
 });
 
-// ==================== ТИКЕР: СТИВ ЛОМАЕТ, КОГДА ДОБЕЖАЛ ====================
+// ==================== ТИКЕР ====================
 system.runInterval(() => {
   for (const [steveId, target] of steveTargets.entries()) {
     const steve = world.getEntity(steveId);
@@ -142,8 +150,37 @@ system.runInterval(() => {
     const dz = target.z - steve.location.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
+    // --- ЦЕЛЬ: ТОПОР ---
+    if (target.type === "axe") {
+      const entity = world.getEntity(target.entityId);
+      if (!entity) {
+        // Топор уже исчез (подобран) — идём дальше
+        steveTargets.delete(steveId);
+        continue;
+      }
+
+      if (dist < 2) {
+        const comp = entity.getComponent("item");
+        if (comp) {
+          const axeType = comp.itemStack.typeId;
+          steve.setDynamicProperty("axe_type", axeType);
+          try {
+            steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axeType, 1));
+          } catch (e) {}
+          entity.remove();
+          steveTargets.delete(steveId);
+          const players = world.getPlayers();
+          if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор! Теперь буду рубить им.");
+        }
+      } else {
+        const impulse = 0.1;
+        steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
+      }
+      continue;
+    }
+
+    // --- ЦЕЛЬ: БРЕВНО ---
     if (dist < 2.5) {
-      // Стив добежал — ломаем бревно
       const block = steve.dimension.getBlock(target);
       if (block && LOG_TYPES.includes(block.typeId)) {
         block.setType("minecraft:air");
@@ -152,7 +189,6 @@ system.runInterval(() => {
         count++;
         steve.setDynamicProperty("wood_count", count);
 
-        // Ближайший игрок как владелец
         const players = world.getPlayers();
         let owner = players[0];
         let ownerDist = 1000;
@@ -168,7 +204,7 @@ system.runInterval(() => {
         if (owner) owner.sendMessage(`§a[Стив] Срубил бревно! (${count}/10)`);
 
         if (count >= 10 && owner) {
-          const item = new ItemStack(target.type, 10);
+          const item = new ItemStack(target.logType, 10);
           try {
             owner.getComponent("inventory").container.addItem(item);
             owner.sendMessage("§a[Стив] Собрал 10 брёвен! Держи!");
@@ -180,13 +216,8 @@ system.runInterval(() => {
       }
       steveTargets.delete(steveId);
     } else {
-      // Если ещё не дошёл — двигаем импульсами
       const impulse = 0.1;
-      steve.applyImpulse({
-        x: (dx / dist) * impulse,
-        y: 0,
-        z: (dz / dist) * impulse
-      });
+      steve.applyImpulse({ x: (dx / dist) * impulse, y: 0, z: (dz / dist) * impulse });
     }
   }
 }, 5);
