@@ -7,20 +7,13 @@
       "textures": { "default": "textures/entity/steve_helper" },
       "geometry": { "default": "geometry.humanoid.custom" },
       "animations": {
-        "bob": "animation.player.bob",
-        "look_at_target": "animation.humanoid.look_at_target.default",
-        "move": "animation.humanoid.move"
+        "move": "animation.zombie.move",
+        "look_at_target": "animation.common.look_at_target"
       },
       "scripts": {
         "animate": [
-          "bob",
-          "look_at_target",
-          {
-            "move": "query.ground_speed > 0.1"
-          }
-        ],
-        "pre_animation": [
-          "variable.tcos0 = (Math.cos(query.modified_distance_moved * 38.17) * query.modified_move_speed / variable.gliding_speed_value) * 57.3;"
+          { "move": "query.modified_move_speed" },
+          "look_at_target"
         ]
       },
       "render_controllers": ["controller.render.default"]
