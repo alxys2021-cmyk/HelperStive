@@ -1,5 +1,7 @@
 import { world, system, ItemStack } from "@minecraft/server";
 
+console.warn("§a[Стив] Скрипт загружен (console.warn)!");
+
 const STEVE_ID = "myaddon:steve_helper";
 const LOG_TYPES = [
   "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log",
