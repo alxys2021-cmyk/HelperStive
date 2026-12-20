@@ -6,7 +6,17 @@
       "render_controllers": ["controller.render.default"],
       "materials": { "default": "entity_alphatest" },
       "geometry": { "default": "geometry.humanoid" },
-      "textures": { "default": "textures/entity/steve_helper" }
+      "textures": { "default": "textures/entity/steve_helper" },
+      "animations": {
+        "move": "animation.humanoid.move",
+        "look_at_target": "animation.humanoid.look_at_target"
+      },
+      "scripts": {
+        "animate": [
+          { "move": "query.modified_move_speed" },
+          "look_at_target"
+        ]
+      }
     }
   }
 }
