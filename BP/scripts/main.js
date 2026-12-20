@@ -14,6 +14,26 @@ const AXE_TYPES = [
 
 const steveTargets = new Map();
 
+// ==================== СОХРАНЕНИЕ / ЗАГРУЗКА ====================
+function saveSteve(steve) {
+  const axe = steve.getDynamicProperty("axe_type") || "";
+  const wood = steve.getDynamicProperty("wood_count") || 0;
+  world.setDynamicProperty("steve_axe", axe);
+  world.setDynamicProperty("steve_wood", wood);
+}
+
+function loadSteve(steve) {
+  const axe = world.getDynamicProperty("steve_axe");
+  const wood = world.getDynamicProperty("steve_wood");
+  if (axe) {
+    steve.setDynamicProperty("axe_type", axe);
+    try {
+      steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(axe, 1));
+    } catch (e) {}
+  }
+  if (wood) steve.setDynamicProperty("wood_count", wood);
+}
+
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
@@ -33,16 +53,27 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       z: player.location.z + 2
     });
     steve.nameTag = "§aСтив-Помощник";
-    player.sendMessage("§a[Стив] Привет! Бросай мне топор или нажми на меня, чтобы открыть меню.");
+    loadSteve(steve);
+    player.sendMessage("§a[Стив] Привет! Возьми §eпалку§a и нажми ПКМ, чтобы открыть меню.");
   }
 });
 
-// ==================== МЕНЮ ПРИ КЛИКЕ НА СТИВА ====================
-world.afterEvents.playerInteractWithEntity.subscribe((eventData) => {
-  const player = eventData.player;
-  const entity = eventData.target;
+// ==================== МЕНЮ ЧЕРЕЗ ПАЛКУ (itemUse) ====================
+world.afterEvents.itemUse.subscribe((eventData) => {
+  const player = eventData.source;
+  const item = eventData.itemStack;
 
-  if (entity.typeId !== STEVE_ID) return;
+  if (!item || item.typeId !== "minecraft:stick") return;
+
+  // Ищем Стива рядом с игроком
+  const steves = player.dimension.getEntities({
+    location: player.location,
+    maxDistance: 10,
+    type: STEVE_ID
+  });
+  if (steves.length === 0) return;
+
+  const steve = steves[0];
 
   const form = new ActionFormData()
     .title("§aСтив-Помощник")
@@ -53,12 +84,12 @@ world.afterEvents.playerInteractWithEntity.subscribe((eventData) => {
   form.show(player).then((response) => {
     if (response.canceled || response.selection === undefined) return;
     if (response.selection === 0) {
-      findAndChopTree(player, entity);
+      findAndChopTree(player, steve);
     }
   });
 });
 
-// ==================== ПОИСК ДЕРЕВА И ЗАПУСК ====================
+// ==================== ПОИСК ДЕРЕВА ====================
 function findAndChopTree(player, steve) {
   let bestLog = null;
   let bestDist = 1000;
@@ -126,6 +157,7 @@ system.runInterval(() => {
           steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
         } catch (e) {}
         itemEntity.remove();
+        saveSteve(steve); // сохраняем сразу
 
         const players = world.getPlayers();
         if (players.length > 0) players[0].sendMessage(`§a[Стив] Подобрал ${type.replace("minecraft:", "")}!`);
@@ -209,6 +241,7 @@ system.runInterval(() => {
         let count = steve.getDynamicProperty("wood_count") || 0;
         count++;
         steve.setDynamicProperty("wood_count", count);
+        saveSteve(steve); // сохраняем сразу
 
         const players = world.getPlayers();
         let owner = players[0];
@@ -233,6 +266,7 @@ system.runInterval(() => {
             owner.dimension.spawnItem(item, owner.location);
           }
           steve.setDynamicProperty("wood_count", 0);
+          saveSteve(steve);
         }
       }
       steveTargets.delete(steveId);
