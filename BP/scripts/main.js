@@ -164,6 +164,17 @@ system.runInterval(() => {
           continue;
         }
 
+        if (nearestDist <= 10) {
+          try {
+            steve.teleport({
+              x: nearest.location.x + 1,
+              y: nearest.location.y,
+              z: nearest.location.z + 1
+            });
+          } catch (e) {}
+          continue;
+        }
+
         const dx = nearest.location.x - steve.location.x;
         const dy = nearest.location.y - steve.location.y;
         const dz = nearest.location.z - steve.location.z;
@@ -187,9 +198,7 @@ system.runInterval(() => {
         const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
 
         if (dist < 2.5) {
-          // Скорость рубки: с топором быстрее
-          const chopDelay = hasAxe ? 500 : 3000; // 0.5 сек с топором, 3 сек без
-
+          const chopDelay = hasAxe ? 500 : 3000;
           if (now - state.lastChop < chopDelay) continue;
           state.lastChop = now;
 
@@ -265,7 +274,6 @@ system.runInterval(() => {
         continue;
       }
 
-      // Если нет дерева — следуем за игроком
       if (nearestDist > 5) {
         const dx = nearest.location.x - steve.location.x;
         const dy = nearest.location.y - steve.location.y;
@@ -276,7 +284,6 @@ system.runInterval(() => {
         } catch (e) {}
       }
 
-      // Поворот к игроку (только после 5 сек взгляда)
       for (const p of players) {
         const toSteve = {
           x: steve.location.x - p.location.x,
