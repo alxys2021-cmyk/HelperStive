@@ -6,10 +6,9 @@ const STEVE_ID = "myaddon:steve_helper";
 const WAND_NAME = "§dВолшебная палочка";
 const PICKAXE_NAME = "§bВолшебная кирка";
 
-const steveTasks = new Map();
-const steveStuck = new Map();
+const steveTasks = new Map();     // steveId -> task
+const steveStuck = new Map();     // steveId -> {x, z, t}
 const sneakCooldowns = new Map();
-const lastFace = new Map();
 const lastClick = new Map();
 
 // ==================== РЕЙКАСТ ====================
@@ -47,29 +46,6 @@ function getTargetBlock(player) {
   return null;
 }
 
-// ==================== ПОВОРОТ ====================
-function faceTarget(steve, x, z, force = false) {
-  const dx = x - steve.location.x;
-  const dz = z - steve.location.z;
-  if (Math.abs(dx) + Math.abs(dz) < 0.01) return;
-
-  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-
-  try {
-    if (typeof steve.setRotation === "function") {
-      steve.setRotation({ x: 0, y: yaw });
-      return;
-    }
-  } catch (e) {}
-
-  const now = Date.now();
-  if (!force && now - (lastFace.get(steve.id) || 0) < 250) return;
-  lastFace.set(steve.id, now);
-  try {
-    steve.teleport(steve.location, { rotation: { x: 0, y: yaw } });
-  } catch (e) {}
-}
-
 // ==================== ВЫДАЧА ====================
 function giveIfMissing(player, typeId, nameTag, lore) {
   try {
@@ -85,14 +61,15 @@ function giveIfMissing(player, typeId, nameTag, lore) {
   } catch (e) {}
 }
 
-// ==================== СПАВН ====================
+// ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
+
   system.run(() => {
     player.sendMessage("§a[Стив] Мод загружен!");
     try {
-      // Чистим старых Стивов ВО ВСЕХ измерениях
+      // Удаляем старых Стивов во всех измерениях
       for (const dimId of ["overworld", "nether", "the_end"]) {
         try {
           const d = world.getDimension(dimId);
@@ -103,8 +80,6 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       }
       steveTasks.clear();
       steveStuck.clear();
-      lastFace.clear();
-      sneakCooldowns.clear();
       lastClick.clear();
 
       const dim = player.dimension;
@@ -124,7 +99,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
   });
 });
 
-// ==================== ОБРАБОТКА ====================
+// ==================== ОБРАБОТКА КЛИКА ====================
 function handleToolUse(player, item, providedBlock = null) {
   if (!item) return false;
 
@@ -163,26 +138,37 @@ function handleToolUse(player, item, providedBlock = null) {
     return true;
   }
 
+  // Точка, куда должен прийти Стив (рядом с блоком / над ним)
+  const dest = {
+    x: block.x + 0.5,
+    y: block.y + 1,
+    z: block.z + 0.5
+  };
+
+  const task = {
+    type: isWand ? "walk" : "break",
+    x: dest.x,
+    y: dest.y,
+    z: dest.z,
+    blockPos: { x: block.x, y: block.y, z: block.z },
+    phase: "move",
+    navStarted: false,
+    lastNavTime: 0
+  };
+
+  steveTasks.set(steve.id, task);
+  steveStuck.delete(steve.id);
+
+  // Запускаем нативную навигацию (плавная ходьба + анимация)
+  try {
+    steve.navigateTo(dest, { speedMultiplier: 1.2 });
+    task.navStarted = true;
+    task.lastNavTime = now;
+  } catch (e) {}
+
   if (isWand) {
-    steveTasks.set(steve.id, {
-      type: "walk",
-      x: block.x + 0.5,
-      y: block.y + 1,
-      z: block.z + 0.5,
-      phase: "move",
-      animStarted: false
-    });
     player.sendMessage(`§a[Стив] Иду к X=${block.x}, Y=${block.y}, Z=${block.z}`);
   } else {
-    steveTasks.set(steve.id, {
-      type: "break",
-      x: block.x + 0.5,
-      y: block.y + 0.5,
-      z: block.z + 0.5,
-      blockPos: { x: block.x, y: block.y, z: block.z },
-      phase: "move",
-      animStarted: false
-    });
     player.sendMessage(`§b[Стив] Иду ломать ${block.typeId.replace("minecraft:", "")} (${block.x}, ${block.y}, ${block.z})`);
   }
   return true;
@@ -196,7 +182,7 @@ world.afterEvents.itemUse.subscribe((e) => {
   try { handleToolUse(e.source, e.itemStack, null); } catch (e) {}
 });
 
-// ==================== ТИКЕР ====================
+// ==================== ГЛАВНЫЙ ТИКЕР ====================
 system.runInterval(() => {
   try {
     const players = world.getPlayers();
@@ -231,7 +217,7 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
-        // ===== ЛОМАНИЕ =====
+        // ===== ФАЗА ЛОМАНИЯ (1.2 сек с частицами и звуком) =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
@@ -241,7 +227,14 @@ system.runInterval(() => {
             continue;
           }
 
-          faceTarget(steve, task.x, task.z, true);
+          const dx = task.x - steve.location.x;
+          const dz = task.z - steve.location.z;
+          if (Math.abs(dx) + Math.abs(dz) > 0.05) {
+            try {
+              steve.setRotation({ x: 0, y: Math.atan2(-dx, dz) * 180 / Math.PI });
+            } catch (e) {}
+          }
+
           const elapsed = now - task.breakStart;
 
           if (now >= task.nextFx) {
@@ -279,13 +272,13 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДВИЖЕНИЕ =====
+        // ===== ФАЗА ДВИЖЕНИЯ =====
         const dx = task.x - steve.location.x;
         const dz = task.z - steve.location.z;
         const dy = task.y - steve.location.y;
         const hdist = Math.sqrt(dx * dx + dz * dz);
 
-        // Цель уже неактуальна (блок сломали)
+        // Если ломаем, но блок уже сломали
         if (task.type === "break") {
           const b = steve.dimension.getBlock(task.blockPos);
           if (!b || b.typeId === "minecraft:air") {
@@ -295,41 +288,32 @@ system.runInterval(() => {
           }
         }
 
-        // Прибытие
-        if (task.type === "walk" && hdist < 0.9 && Math.abs(dy) < 2) {
+        // Прибытие к цели
+        if (task.type === "walk" && hdist < 1.2 && Math.abs(dy) < 2) {
           if (players[0]) players[0].sendMessage("§a[Стив] Пришёл к цели!");
           steveTasks.delete(steve.id);
           steveStuck.delete(steve.id);
           continue;
         }
 
-        if (task.type === "break" && hdist < 1.7 && Math.abs(dy) < 2.5) {
+        // Прибытие к блоку для ломания
+        if (task.type === "break" && hdist < 2.2 && Math.abs(dy) < 2.5) {
+          try { steve.navigateTo(steve.location); } catch (e) {}
           task.phase = "breaking";
           task.breakStart = now;
           task.nextFx = 0;
-          faceTarget(steve, task.x, task.z, true);
           continue;
         }
 
-        faceTarget(steve, task.x, task.z);
+        // Если навигация вдруг прервалась/не стартовала — перезапускаем раз в 2 сек
+        if (now - task.lastNavTime > 2000) {
+          try {
+            steve.navigateTo({ x: task.x, y: task.y, z: task.z }, { speedMultiplier: 1.2 });
+            task.lastNavTime = now;
+          } catch (e) {}
+        }
 
-        const factor = Math.min(1, hdist / 3);
-        const impulse = 0.10 * factor;
-        const nx = hdist > 0.001 ? dx / hdist : 0;
-        const nz = hdist > 0.001 ? dz / hdist : 0;
-        try {
-          steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
-        } catch (e) {}
-
-        // Принудительный запуск анимации ходьбы (один раз на задачу)
-        try {
-          if (!task.animStarted && typeof steve.playAnimation === "function") {
-            steve.playAnimation("animation.humanoid.move");
-            task.animStarted = true;
-          }
-        } catch (e) {}
-
-        // Авто-прыжок если застрял
+        // Подстраховка: если Стив застрял (не двигается 2 сек) — лёгкий импульс + прыжок
         let st = steveStuck.get(steve.id);
         if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
 
@@ -339,8 +323,9 @@ system.runInterval(() => {
             Math.pow(steve.location.z - st.z, 2)
           );
           if (moved < 0.4 && hdist > 2) {
+            const h = hdist || 1;
             try {
-              steve.applyImpulse({ x: nx * 0.14, y: 0.30, z: nz * 0.14 });
+              steve.applyImpulse({ x: (dx / h) * 0.12, y: 0.28, z: (dz / h) * 0.12 });
             } catch (e) {}
           }
           st.x = steve.location.x;
