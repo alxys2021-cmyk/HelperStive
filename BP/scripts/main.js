@@ -68,27 +68,33 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. ПОДБОР ТОПОРА (через тип minecraft:item)
+      // 1. ПОДБОР ТОПОРА (все сущности, ищем компонент item)
       if (!steve.getDynamicProperty("axe_type")) {
-        const items = dim.getEntities({
+        const entities = dim.getEntities({
           location: steve.location,
-          maxDistance: 7,
-          type: "minecraft:item"
+          maxDistance: 10
         });
 
-        for (const itemEntity of items) {
+        for (const entity of entities) {
+          if (entity.id === steve.id) continue;
+          if (entity.typeId === "minecraft:player") continue;
+
           let itemComp = null;
-          try { itemComp = itemEntity.getComponent("minecraft:item"); } catch (e) {}
+          try { itemComp = entity.getComponent("minecraft:item"); } catch (e) {}
+          if (!itemComp) {
+            try { itemComp = entity.getComponent("item"); } catch (e) {}
+          }
           if (!itemComp) continue;
 
           const type = itemComp.itemStack.typeId;
           if (!AXE_TYPES.includes(type)) continue;
 
+          // Подбираем
           steve.setDynamicProperty("axe_type", type);
           try {
             steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
           } catch (e) {}
-          itemEntity.remove();
+          entity.remove();
 
           world.setDynamicProperty("steve_axe", type);
           if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор!");
@@ -96,7 +102,7 @@ system.runInterval(() => {
         }
       }
 
-      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ
+      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (телепорт шагами)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -114,22 +120,15 @@ system.runInterval(() => {
         const dz = nearest.location.z - steve.location.z;
         const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
 
-        // Пробуем navigateTo
-        let moved = false;
-        try {
-          steve.navigateTo(nearest.location, { speedMultiplier: 1.2 });
-          moved = true;
-        } catch (e) {}
+        // Шаг на 1 блок в сторону игрока
+        const step = 1.0;
+        const nx = steve.location.x + (dx / dist) * step;
+        const ny = steve.location.y;
+        const nz = steve.location.z + (dz / dist) * step;
 
-        // Если navigateTo не сработал — импульс (усиленный)
-        if (!moved) {
-          try {
-            steve.clearVelocity();
-            steve.applyImpulse({ x: (dx / dist) * 0.25, y: 0, z: (dz / dist) * 0.25 });
-          } catch (e) {
-            if (players.length > 0) players[0].sendMessage("§c[Ошибка движения] " + e.message);
-          }
-        }
+        try {
+          steve.teleport({ x: nx, y: ny, z: nz });
+        } catch (e) {}
       }
 
       // 3. ПОВОРОТ К ИГРОКУ (если смотрит > 5 сек)
