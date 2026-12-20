@@ -1,12 +1,12 @@
 import { world, system, ItemStack } from "@minecraft/server";
 
-console.warn("§a[Стив] Скрипт загружен (console.warn)!");
+console.warn("§a[Стив] Скрипт загружен!");
 
 const STEVE_ID = "myaddon:steve_helper";
 const WAND_NAME = "§dВолшебная палочка";
+const PICKAXE_NAME = "§bВолшебная кирка";
 
-const steveTargets = new Map();
-const lookTimers = new Map();
+const steveTargets = new Map(); // steveId -> { type: "walk"|"break", x, y, z }
 
 // ==================== СПАВН ПРИ ВХОДЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -26,7 +26,6 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
           y: player.location.y,
           z: player.location.z + 1
         });
-        player.sendMessage("§a[Стив] Я здесь!");
       } else {
         const steve = dim.spawnEntity(STEVE_ID, {
           x: player.location.x + 1,
@@ -34,42 +33,34 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
           z: player.location.z + 1
         });
         steve.nameTag = "§aСтив-Помощник";
-        player.sendMessage("§a[Стив] Привет! Возьми волшебную палочку и кликни по блоку.");
       }
 
-      system.runTimeout(() => {
-        try {
-          const steves = dim.getEntities({ type: STEVE_ID });
-          if (steves.length > 0) {
-            steves[0].teleport({
-              x: player.location.x + 1,
-              y: player.location.y,
-              z: player.location.z + 1
-            });
-          }
-        } catch (e) {}
-      }, 20);
-
-      // Выдаём волшебную палочку
+      // Волшебная палочка (просто идти)
       const wand = new ItemStack("minecraft:stick", 1);
       wand.nameTag = WAND_NAME;
-      wand.setLore(["§7Кликни по блоку, чтобы отправить Стива туда!"]);
+      wand.setLore(["§7Кликни по блоку — Стив пойдёт туда"]);
       player.getComponent("inventory").container.addItem(wand);
 
+      // Волшебная кирка (идти и ломать)
+      const pickaxe = new ItemStack("minecraft:diamond_pickaxe", 1);
+      pickaxe.nameTag = PICKAXE_NAME;
+      pickaxe.setLore(["§7Кликни по блоку — Стив сломает его"]);
+      player.getComponent("inventory").container.addItem(pickaxe);
+
+      player.sendMessage("§d[Стив] Ты получил Волшебную палочку и Волшебную кирку!");
     } catch (e) {
-      player.sendMessage("§c[Ошибка спавна] " + e.message);
+      player.sendMessage("§c[Ошибка] " + e.message);
     }
   });
 });
 
-// ==================== КЛИК ПАЛОЧКОЙ ПО БЛОКУ ====================
+// ==================== КЛИК ПАЛОЧКОЙ / КИРКОЙ ПО БЛОКУ ====================
 world.afterEvents.playerInteractWithBlock.subscribe((eventData) => {
   const player = eventData.player;
   const item = eventData.itemStack;
   const block = eventData.block;
 
-  if (!item || item.typeId !== "minecraft:stick") return;
-  if (item.nameTag !== WAND_NAME) return;
+  if (!item) return;
 
   const steves = player.dimension.getEntities({
     location: player.location,
@@ -83,13 +74,29 @@ world.afterEvents.playerInteractWithBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
-  steveTargets.set(steve.id, {
-    x: block.x + 0.5,
-    y: block.y + 1,
-    z: block.z + 0.5
-  });
+  // Палочка — просто идти
+  if (item.typeId === "minecraft:stick" && item.nameTag === WAND_NAME) {
+    steveTargets.set(steve.id, {
+      type: "walk",
+      x: block.x + 0.5,
+      y: block.y + 1,
+      z: block.z + 0.5
+    });
+    player.sendMessage(`§a[Стив] Иду к координатам: ${block.x}, ${block.y}, ${block.z}`);
+    return;
+  }
 
-  player.sendMessage(`§a[Стив] Иду к координатам: ${block.x}, ${block.y}, ${block.z}`);
+  // Кирка — идти и ломать
+  if (item.typeId === "minecraft:diamond_pickaxe" && item.nameTag === PICKAXE_NAME) {
+    steveTargets.set(steve.id, {
+      type: "break",
+      x: block.x,
+      y: block.y,
+      z: block.z
+    });
+    player.sendMessage(`§b[Стив] Иду ломать блок: ${block.x}, ${block.y}, ${block.z}`);
+    return;
+  }
 });
 
 // ==================== ГЛАВНЫЙ ТИКЕР ====================
@@ -100,85 +107,39 @@ system.runInterval(() => {
     const players = world.getPlayers();
 
     for (const steve of steves) {
-      if (players.length === 0) continue;
+      if (!steveTargets.has(steve.id)) continue;
 
-      let nearest = players[0];
-      let nearestDist = 1000;
-      for (const p of players) {
-        const d = Math.sqrt(
-          Math.pow(p.location.x - steve.location.x, 2) +
-          Math.pow(p.location.y - steve.location.y, 2) +
-          Math.pow(p.location.z - steve.location.z, 2)
-        );
-        if (d < nearestDist) { nearestDist = d; nearest = p; }
-      }
+      const target = steveTargets.get(steve.id);
+      const dx = target.x - steve.location.x;
+      const dy = target.y - steve.location.y;
+      const dz = target.z - steve.location.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
 
-      // 1. Если есть цель (клик палочкой) — идём к ней
-      if (steveTargets.has(steve.id)) {
-        const target = steveTargets.get(steve.id);
-        const dx = target.x - steve.location.x;
-        const dy = target.y - steve.location.y;
-        const dz = target.z - steve.location.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-
-        if (dist < 1.5) {
-          steveTargets.delete(steve.id);
-          nearest.sendMessage("§a[Стив] Пришёл к цели!");
-          continue;
+      // Дошли до цели
+      if (dist < 2) {
+        if (target.type === "break") {
+          const block = dim.getBlock({ x: target.x, y: target.y, z: target.z });
+          if (block) {
+            const blockName = block.typeId.replace("minecraft:", "");
+            block.setType("minecraft:air");
+            if (players.length > 0) players[0].sendMessage(`§b[Стив] Сломал блок: ${blockName}`);
+          }
+        } else {
+          if (players.length > 0) players[0].sendMessage("§a[Стив] Пришёл к цели!");
         }
-
-        try {
-          steve.clearVelocity();
-          steve.applyImpulse({ x: (dx / dist) * 0.25, y: 0, z: (dz / dist) * 0.25 });
-        } catch (e) {}
+        steveTargets.delete(steve.id);
         continue;
       }
 
-      // 2. Если цели нет — следуем за игроком (если дальше 5 блоков)
-      if (nearestDist > 5) {
-        const dx = nearest.location.x - steve.location.x;
-        const dy = nearest.location.y - steve.location.y;
-        const dz = nearest.location.z - steve.location.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-        try {
-          steve.clearVelocity();
-          steve.applyImpulse({ x: (dx / dist) * 0.2, y: 0, z: (dz / dist) * 0.2 });
-        } catch (e) {}
-      }
-
-      // 3. Поворот к игроку (если смотрит > 5 сек)
-      for (const p of players) {
-        const toSteve = {
-          x: steve.location.x - p.location.x,
-          y: steve.location.y - p.location.y,
-          z: steve.location.z - p.location.z
-        };
-        const distToSteve = Math.sqrt(toSteve.x**2 + toSteve.y**2 + toSteve.z**2);
-        if (distToSteve > 30) continue;
-
-        const view = p.getViewDirection();
-        const dot = (toSteve.x * view.x + toSteve.y * view.y + toSteve.z * view.z) / (distToSteve || 1);
-
-        if (dot > 0.9) {
-          const nowLook = Date.now();
-          if (!lookTimers.has(p.id)) {
-            lookTimers.set(p.id, nowLook);
-          } else {
-            const elapsed = nowLook - lookTimers.get(p.id);
-            if (elapsed >= 5000) {
-              const dx = p.location.x - steve.location.x;
-              const dz = p.location.z - steve.location.z;
-              const yaw = Math.atan2(-dx, dz) * (180 / Math.PI);
-              try {
-                steve.teleport(steve.location, { rotation: { x: 0, y: yaw } });
-              } catch (e) {}
-              lookTimers.delete(p.id);
-            }
-          }
-        } else {
-          lookTimers.delete(p.id);
-        }
-      }
+      // Идём к цели (импульс)
+      try {
+        steve.clearVelocity();
+        steve.applyImpulse({
+          x: (dx / dist) * 0.25,
+          y: 0,
+          z: (dz / dist) * 0.25
+        });
+      } catch (e) {}
     }
   } catch (e) {}
 }, 5);
