@@ -13,17 +13,35 @@
       "minecraft:movement.basic": {},
       "minecraft:navigation.walk": {
         "can_path_over_water": true,
-        "avoid_water": true
+        "avoid_water": true,
+        "can_pass_doors": true
       },
       "minecraft:jump.static": {},
-      "minecraft:physics": {},
-      "minecraft:collision_box": { "width": 0.6, "height": 1.8 },
-      "minecraft:nameable": {},
-      "minecraft:damage_sensor": {
-        "triggers": [{ "cause": "all", "deals_damage": false }]
+      "minecraft:physics": {
+        "has_gravity": true,
+        "has_collision": true
       },
-      "minecraft:behavior.random_stroll": { "priority": 6, "speed_multiplier": 0.8 },
-      "minecraft:behavior.look_at_player": { "priority": 7, "target_distance": 6, "probability": 0.04 }
+      "minecraft:collision_box": { "width": 0.6, "height": 1.8 },
+      "minecraft:nameable": {
+        "allow_name_tag_renaming": true
+      },
+      "minecraft:damage_sensor": {
+        "triggers": [
+          {
+            "cause": "all",
+            "deals_damage": false
+          }
+        ]
+      },
+      "minecraft:behavior.random_stroll": {
+        "priority": 6,
+        "speed_multiplier": 0.8
+      },
+      "minecraft:behavior.look_at_player": {
+        "priority": 7,
+        "target_distance": 6,
+        "probability": 0.04
+      }
     }
   }
 }
