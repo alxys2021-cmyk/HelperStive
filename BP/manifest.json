@@ -27,10 +27,6 @@
       "version": "2.0.0"
     },
     {
-      "module_name": "@minecraft/server-ui",
-      "version": "2.0.0"
-    },
-    {
       "uuid": "33333333-4444-5555-6666-777777777777",
       "version": [1, 0, 0]
     }
