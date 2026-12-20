@@ -1,5 +1,4 @@
 import { world, system, ItemStack } from "@minecraft/server";
-import { ActionFormData } from "@minecraft/server-ui";
 
 const STEVE_ID = "myaddon:steve_helper";
 const LOG_TYPES = [
@@ -14,12 +13,10 @@ const AXE_TYPES = [
 
 const steveTargets = new Map();
 
-// ==================== СОХРАНЕНИЕ / ЗАГРУЗКА ====================
+// ==================== СОХРАНЕНИЕ ====================
 function saveSteve(steve) {
-  const axe = steve.getDynamicProperty("axe_type") || "";
-  const wood = steve.getDynamicProperty("wood_count") || 0;
-  world.setDynamicProperty("steve_axe", axe);
-  world.setDynamicProperty("steve_wood", wood);
+  world.setDynamicProperty("steve_axe", steve.getDynamicProperty("axe_type") || "");
+  world.setDynamicProperty("steve_wood", steve.getDynamicProperty("wood_count") || 0);
 }
 
 function loadSteve(steve) {
@@ -54,85 +51,11 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
     });
     steve.nameTag = "§aСтив-Помощник";
     loadSteve(steve);
-    player.sendMessage("§a[Стив] Привет! Возьми §eпалку§a и нажми ПКМ, чтобы открыть меню.");
+    player.sendMessage("§a[Стив] Привет! Ломай дерево — я помогу рубить.");
   }
 });
 
-// ==================== МЕНЮ ЧЕРЕЗ ПАЛКУ (itemUse) ====================
-world.afterEvents.itemUse.subscribe((eventData) => {
-  const player = eventData.source;
-  const item = eventData.itemStack;
-
-  if (!item || item.typeId !== "minecraft:stick") return;
-
-  // Ищем Стива рядом с игроком
-  const steves = player.dimension.getEntities({
-    location: player.location,
-    maxDistance: 10,
-    type: STEVE_ID
-  });
-  if (steves.length === 0) return;
-
-  const steve = steves[0];
-
-  const form = new ActionFormData()
-    .title("§aСтив-Помощник")
-    .body("Чем займёмся?")
-    .button("§eИди добудь дерева")
-    .button("§cОтмена");
-
-  form.show(player).then((response) => {
-    if (response.canceled || response.selection === undefined) return;
-    if (response.selection === 0) {
-      findAndChopTree(player, steve);
-    }
-  });
-});
-
-// ==================== ПОИСК ДЕРЕВА ====================
-function findAndChopTree(player, steve) {
-  let bestLog = null;
-  let bestDist = 1000;
-
-  for (let dx = -20; dx <= 20; dx++) {
-    for (let dy = -5; dy <= 10; dy++) {
-      for (let dz = -20; dz <= 20; dz++) {
-        const bx = Math.floor(steve.location.x) + dx;
-        const by = Math.floor(steve.location.y) + dy;
-        const bz = Math.floor(steve.location.z) + dz;
-        const b = player.dimension.getBlock({ x: bx, y: by, z: bz });
-        if (b && LOG_TYPES.includes(b.typeId)) {
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestLog = { x: bx, y: by, z: bz, type: b.typeId };
-          }
-        }
-      }
-    }
-  }
-
-  if (!bestLog) {
-    player.sendMessage("§c[Стив] Я не вижу дерева рядом!");
-    return;
-  }
-
-  steveTargets.set(steve.id, {
-    type: "log",
-    x: bestLog.x,
-    y: bestLog.y,
-    z: bestLog.z,
-    logType: bestLog.type
-  });
-
-  try {
-    steve.navigateTo({ x: bestLog.x, y: bestLog.y, z: bestLog.z }, { speedMultiplier: 1.2 });
-  } catch (e) {}
-
-  player.sendMessage("§a[Стив] Иду рубить дерево!");
-}
-
-// ==================== ПОДБОР ТОПОРА (ТИКЕР) ====================
+// ==================== ПОДБОР ТОПОРА ====================
 system.runInterval(() => {
   const dim = world.getDimension("overworld");
   const steves = dim.getEntities({ type: STEVE_ID });
@@ -157,17 +80,17 @@ system.runInterval(() => {
           steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
         } catch (e) {}
         itemEntity.remove();
-        saveSteve(steve); // сохраняем сразу
+        saveSteve(steve);
 
         const players = world.getPlayers();
-        if (players.length > 0) players[0].sendMessage(`§a[Стив] Подобрал ${type.replace("minecraft:", "")}!`);
+        if (players.length > 0) players[0].sendMessage(`§a[Стив] Подобрал топор!`);
         break;
       }
     }
   }
 }, 20);
 
-// ==================== РУБКА ДЕРЕВА (КОГДА ИГРОК ЛОМАЕТ) ====================
+// ==================== КОГДА ИГРОК ЛОМАЕТ БРЕВНО ====================
 world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   const player = eventData.player;
   const block = eventData.block;
@@ -183,11 +106,12 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
 
   const steve = steves[0];
 
+  // Ищем ствол дерева (брёвна) в радиусе 20 блоков от Стива
   let bestLog = null;
   let bestDist = 1000;
-  for (let dx = -12; dx <= 12; dx++) {
-    for (let dy = -3; dy <= 6; dy++) {
-      for (let dz = -12; dz <= 12; dz++) {
+  for (let dx = -20; dx <= 20; dx++) {
+    for (let dy = -5; dy <= 10; dy++) {
+      for (let dz = -20; dz <= 20; dz++) {
         const bx = Math.floor(steve.location.x) + dx;
         const by = Math.floor(steve.location.y) + dy;
         const bz = Math.floor(steve.location.z) + dz;
@@ -219,7 +143,7 @@ world.afterEvents.playerBreakBlock.subscribe((eventData) => {
   } catch (e) {}
 });
 
-// ==================== ТИКЕР ЛОМАНИЯ ====================
+// ==================== ТИКЕР: ЛОМАНИЕ ====================
 system.runInterval(() => {
   for (const [steveId, target] of steveTargets.entries()) {
     const steve = world.getEntity(steveId);
@@ -241,7 +165,7 @@ system.runInterval(() => {
         let count = steve.getDynamicProperty("wood_count") || 0;
         count++;
         steve.setDynamicProperty("wood_count", count);
-        saveSteve(steve); // сохраняем сразу
+        saveSteve(steve);
 
         const players = world.getPlayers();
         let owner = players[0];
