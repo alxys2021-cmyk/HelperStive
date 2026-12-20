@@ -36,7 +36,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
           z: player.location.z + 1
         });
         steve.nameTag = "§aСтив-Помощник";
-        player.sendMessage("§a[Стив] Привет! Бросай мне топор — я подберу.");
+        player.sendMessage("§a[Стив] Привет! Дай мне топор в руку (ПКМ рядом со мной).");
       }
 
       system.runTimeout(() => {
@@ -58,7 +58,41 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
   });
 });
 
-// ==================== ГЛАВНЫЙ ТИКЕР ====================
+// ==================== ПЕРЕДАЧА ТОПОРА (ПКМ ТОПОРОМ РЯДОМ СО СТИВОМ) ====================
+world.afterEvents.itemUse.subscribe((eventData) => {
+  const player = eventData.source;
+  const item = eventData.itemStack;
+
+  if (!item || !AXE_TYPES.includes(item.typeId)) return;
+
+  const steves = player.dimension.getEntities({
+    location: player.location,
+    maxDistance: 7,
+    type: STEVE_ID
+  });
+
+  if (steves.length === 0) return;
+
+  const steve = steves[0];
+
+  const inv = player.getComponent("inventory").container;
+  const slot = player.selectedSlotIndex;
+  const cur = inv.getItem(slot);
+  if (cur) {
+    if (cur.amount > 1) { cur.amount -= 1; inv.setItem(slot, cur); }
+    else inv.setItem(slot, undefined);
+  }
+
+  steve.setDynamicProperty("axe_type", item.typeId);
+  try {
+    steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(item.typeId, 1));
+  } catch (e) {}
+  world.setDynamicProperty("steve_axe", item.typeId);
+
+  player.sendMessage("§a[Стив] Спасибо! Теперь у меня есть топор.");
+});
+
+// ==================== ГЛАВНЫЙ ТИКЕР (ДВИЖЕНИЕ + ПОВОРОТ) ====================
 system.runInterval(() => {
   try {
     const dim = world.getDimension("overworld");
@@ -68,46 +102,6 @@ system.runInterval(() => {
     for (const steve of steves) {
       if (players.length === 0) continue;
 
-      // 1. ПОДБОР ТОПОРА
-      if (!steve.getDynamicProperty("axe_type")) {
-        const entities = dim.getEntities({
-          location: steve.location,
-          maxDistance: 7
-        });
-
-        for (const entity of entities) {
-          if (entity.id === steve.id) continue;
-          if (entity.typeId === "minecraft:player") continue;
-
-          let isItem = false;
-          try {
-            if (entity.typeId === "minecraft:item") isItem = true;
-          } catch (e) {}
-          if (!isItem) continue;
-
-          let itemComp = null;
-          try { itemComp = entity.getComponent("minecraft:item"); } catch (e) {}
-          if (!itemComp) {
-            try { itemComp = entity.getComponent("item"); } catch (e) {}
-          }
-          if (!itemComp) continue;
-
-          const type = itemComp.itemStack.typeId;
-          if (!AXE_TYPES.includes(type)) continue;
-
-          steve.setDynamicProperty("axe_type", type);
-          try {
-            steve.getComponent("equippable").setEquipment("Mainhand", new ItemStack(type, 1));
-          } catch (e) {}
-          entity.remove();
-
-          world.setDynamicProperty("steve_axe", type);
-          if (players.length > 0) players[0].sendMessage("§a[Стив] Подобрал топор!");
-          break;
-        }
-      }
-
-      // 2. СЛЕДОВАНИЕ ЗА ИГРОКОМ (через navigateTo)
       let nearest = players[0];
       let nearestDist = 1000;
       for (const p of players) {
@@ -119,13 +113,24 @@ system.runInterval(() => {
         if (d < nearestDist) { nearestDist = d; nearest = p; }
       }
 
+      // ДВИЖЕНИЕ: если дальше 5 блоков — даём импульс каждые 5 тиков
       if (nearestDist > 5) {
+        const dx = nearest.location.x - steve.location.x;
+        const dy = nearest.location.y - steve.location.y;
+        const dz = nearest.location.z - steve.location.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+
+        // Импульс в сторону игрока (постоянно подталкивает)
         try {
-          steve.navigateTo(nearest.location, { speedMultiplier: 1.2 });
+          steve.applyImpulse({
+            x: (dx / dist) * 0.25,
+            y: 0,
+            z: (dz / dist) * 0.25
+          });
         } catch (e) {}
       }
 
-      // 3. ПОВОРОТ К ИГРОКУ (только если смотрит > 5 сек)
+      // ПОВОРОТ К ИГРОКУ (только если смотрит > 5 сек)
       for (const p of players) {
         const toSteve = {
           x: steve.location.x - p.location.x,
@@ -160,4 +165,4 @@ system.runInterval(() => {
       }
     }
   } catch (e) {}
-}, 10);
+}, 5); // каждые 5 тиков (0.25 сек) — импульс не затухает
