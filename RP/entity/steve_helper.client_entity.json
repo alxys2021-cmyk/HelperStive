@@ -8,12 +8,11 @@
       "geometry": { "default": "geometry.humanoid.custom" },
       "animations": {
         "move": "animation.humanoid.move",
-        "look_at_target": "animation.humanoid.look_at_target",
-        "walk": "animation.humanoid.walk"
+        "look_at_target": "animation.humanoid.look_at_target"
       },
       "scripts": {
         "animate": [
-          "move",
+          { "move": "query.modified_move_speed" },
           "look_at_target"
         ]
       },
