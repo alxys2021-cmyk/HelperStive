@@ -1,10 +1,34 @@
-"dependencies": [
-  {
-    "module_name": "@minecraft/server",
-    "version": "2.0.0"
+{
+  "format_version": 2,
+  "header": {
+    "name": "Steve Helper BP",
+    "description": "Помощник Стив",
+    "uuid": "30303030-4141-5252-6363-747474747474",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 90]
   },
-  {
-    "uuid": "33333333-4444-5555-6666-777777777777",
-    "version": [1, 0, 0]
-  }
-]
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "31313131-4242-5353-6464-757575757575",
+      "version": [1, 0, 0]
+    },
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "32323232-4343-5454-6565-767676767676",
+      "entry": "scripts/main.js",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    },
+    {
+      "uuid": "33333333-4444-5555-6666-777777777777",
+      "version": [1, 0, 0]
+    }
+  ]
+}
