@@ -92,14 +92,22 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
   system.run(() => {
     player.sendMessage("§a[Стив] Мод загружен!");
     try {
-      const dim = player.dimension;
-      for (const old of dim.getEntities({ type: STEVE_ID })) {
-        try { old.remove(); } catch (e) {}
+      // Чистим старых Стивов ВО ВСЕХ измерениях
+      for (const dimId of ["overworld", "nether", "the_end"]) {
+        try {
+          const d = world.getDimension(dimId);
+          for (const old of d.getEntities({ type: STEVE_ID })) {
+            try { old.remove(); } catch (e) {}
+          }
+        } catch (e) {}
       }
       steveTasks.clear();
       steveStuck.clear();
+      lastFace.clear();
+      sneakCooldowns.clear();
       lastClick.clear();
 
+      const dim = player.dimension;
       const steve = dim.spawnEntity(STEVE_ID, {
         x: player.location.x + 1,
         y: player.location.y,
@@ -150,7 +158,7 @@ function handleToolUse(player, item, providedBlock = null) {
   }
 
   const block = providedBlock || getTargetBlock(player);
-  if (!block) {
+  if (!block || block.typeId === "minecraft:air") {
     player.sendMessage("§c[Стив] Не вижу блок перед тобой!");
     return true;
   }
@@ -161,7 +169,8 @@ function handleToolUse(player, item, providedBlock = null) {
       x: block.x + 0.5,
       y: block.y + 1,
       z: block.z + 0.5,
-      phase: "move"
+      phase: "move",
+      animStarted: false
     });
     player.sendMessage(`§a[Стив] Иду к X=${block.x}, Y=${block.y}, Z=${block.z}`);
   } else {
@@ -171,7 +180,8 @@ function handleToolUse(player, item, providedBlock = null) {
       y: block.y + 0.5,
       z: block.z + 0.5,
       blockPos: { x: block.x, y: block.y, z: block.z },
-      phase: "move"
+      phase: "move",
+      animStarted: false
     });
     player.sendMessage(`§b[Стив] Иду ломать ${block.typeId.replace("minecraft:", "")} (${block.x}, ${block.y}, ${block.z})`);
   }
@@ -192,15 +202,18 @@ system.runInterval(() => {
     const players = world.getPlayers();
     const now = Date.now();
 
+    // Запасной триггер: присед + инструмент в руке
     for (const p of players) {
       const inv = p.getComponent("inventory");
       if (!inv) continue;
       const item = inv.container.getItem(p.selectedSlotIndex);
       if (!item) continue;
+
       const isTool =
         (item.typeId === "minecraft:stick" && item.nameTag === WAND_NAME) ||
         (item.typeId === "minecraft:diamond_pickaxe" && item.nameTag === PICKAXE_NAME);
       if (!isTool || !p.isSneaking) continue;
+
       const last = sneakCooldowns.get(p.id) || 0;
       if (now - last > 2000) {
         sneakCooldowns.set(p.id, now);
@@ -209,6 +222,7 @@ system.runInterval(() => {
     }
 
     const seen = new Set();
+
     for (const p of players) {
       for (const steve of p.dimension.getEntities({ type: STEVE_ID })) {
         if (seen.has(steve.id)) continue;
@@ -217,12 +231,13 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
-        // ЛОМАНИЕ
+        // ===== ЛОМАНИЕ =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
           if (!block || block.typeId === "minecraft:air") {
             steveTasks.delete(steve.id);
+            steveStuck.delete(steve.id);
             continue;
           }
 
@@ -264,12 +279,23 @@ system.runInterval(() => {
           continue;
         }
 
-        // ДВИЖЕНИЕ
+        // ===== ДВИЖЕНИЕ =====
         const dx = task.x - steve.location.x;
         const dz = task.z - steve.location.z;
         const dy = task.y - steve.location.y;
         const hdist = Math.sqrt(dx * dx + dz * dz);
 
+        // Цель уже неактуальна (блок сломали)
+        if (task.type === "break") {
+          const b = steve.dimension.getBlock(task.blockPos);
+          if (!b || b.typeId === "minecraft:air") {
+            steveTasks.delete(steve.id);
+            steveStuck.delete(steve.id);
+            continue;
+          }
+        }
+
+        // Прибытие
         if (task.type === "walk" && hdist < 0.9 && Math.abs(dy) < 2) {
           if (players[0]) players[0].sendMessage("§a[Стив] Пришёл к цели!");
           steveTasks.delete(steve.id);
@@ -289,10 +315,21 @@ system.runInterval(() => {
 
         const factor = Math.min(1, hdist / 3);
         const impulse = 0.10 * factor;
+        const nx = hdist > 0.001 ? dx / hdist : 0;
+        const nz = hdist > 0.001 ? dz / hdist : 0;
         try {
-          steve.applyImpulse({ x: (dx / hdist || 0) * impulse, y: 0, z: (dz / hdist || 0) * impulse });
+          steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
         } catch (e) {}
 
+        // Принудительный запуск анимации ходьбы (один раз на задачу)
+        try {
+          if (!task.animStarted && typeof steve.playAnimation === "function") {
+            steve.playAnimation("animation.humanoid.move");
+            task.animStarted = true;
+          }
+        } catch (e) {}
+
+        // Авто-прыжок если застрял
         let st = steveStuck.get(steve.id);
         if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
 
@@ -303,11 +340,7 @@ system.runInterval(() => {
           );
           if (moved < 0.4 && hdist > 2) {
             try {
-              steve.applyImpulse({
-                x: (dx / hdist) * 0.14,
-                y: 0.30,
-                z: (dz / hdist) * 0.14
-              });
+              steve.applyImpulse({ x: nx * 0.14, y: 0.30, z: nz * 0.14 });
             } catch (e) {}
           }
           st.x = steve.location.x;
