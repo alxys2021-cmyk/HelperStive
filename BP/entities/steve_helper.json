@@ -4,7 +4,14 @@
     "description": {
       "identifier": "myaddon:steve_helper",
       "is_spawnable": true,
-      "is_summonable": true
+      "is_summonable": true,
+      "properties": {
+        "is_attacking": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        }
+      }
     },
     "components": {
       "minecraft:type_family": { "family": ["steve_helper", "mob"] },
@@ -17,31 +24,14 @@
         "can_pass_doors": true
       },
       "minecraft:jump.static": {},
-      "minecraft:physics": {
-        "has_gravity": true,
-        "has_collision": true
-      },
+      "minecraft:physics": { "has_gravity": true, "has_collision": true },
       "minecraft:collision_box": { "width": 0.6, "height": 1.8 },
-      "minecraft:nameable": {
-        "allow_name_tag_renaming": true
-      },
+      "minecraft:nameable": { "allow_name_tag_renaming": true },
       "minecraft:damage_sensor": {
-        "triggers": [
-          {
-            "cause": "all",
-            "deals_damage": false
-          }
-        ]
+        "triggers": [{ "cause": "all", "deals_damage": false }]
       },
-      "minecraft:behavior.random_stroll": {
-        "priority": 6,
-        "speed_multiplier": 0.8
-      },
-      "minecraft:behavior.look_at_player": {
-        "priority": 7,
-        "target_distance": 6,
-        "probability": 0.04
-      }
+      "minecraft:behavior.random_stroll": { "priority": 6, "speed_multiplier": 0.8 },
+      "minecraft:behavior.look_at_player": { "priority": 7, "target_distance": 6, "probability": 0.04 }
     }
   }
 }
