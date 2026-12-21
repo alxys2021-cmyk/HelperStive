@@ -8,6 +8,97 @@ const PICKAXE_NAME = "§bВолшебная кирка";
 const BREAK_DURATION = 1200;
 const FX_INTERVAL = 120;
 
+// ==================== ЧТО МОЖНО ДОБЫТЬ РУКОЙ ====================
+const HAND_DROP = {
+  "minecraft:grass_block": "minecraft:dirt",
+  "minecraft:dirt": "minecraft:dirt",
+  "minecraft:coarse_dirt": "minecraft:dirt",
+  "minecraft:podzol": "minecraft:dirt",
+  "minecraft:mycelium": "minecraft:dirt",
+  "minecraft:rooted_dirt": "minecraft:dirt",
+  "minecraft:mud": "minecraft:mud",
+  "minecraft:sand": "minecraft:sand",
+  "minecraft:red_sand": "minecraft:red_sand",
+  "minecraft:gravel": "minecraft:gravel",
+  "minecraft:clay": "minecraft:clay_ball",
+  "minecraft:crafting_table": "minecraft:crafting_table",
+  "minecraft:bookshelf": "minecraft:book",
+  "minecraft:chest": "minecraft:chest",
+  "minecraft:trapped_chest": "minecraft:trapped_chest",
+  "minecraft:torch": "minecraft:torch",
+  "minecraft:redstone_torch": "minecraft:redstone_torch",
+  "minecraft:pumpkin": "minecraft:pumpkin",
+  "minecraft:carved_pumpkin": "minecraft:carved_pumpkin",
+  "minecraft:jack_o_lantern": "minecraft:jack_o_lantern",
+  "minecraft:melon": "minecraft:melon_slice",
+  "minecraft:sugar_cane": "minecraft:sugar_cane",
+  "minecraft:cactus": "minecraft:cactus",
+  "minecraft:bamboo": "minecraft:bamboo",
+  "minecraft:wheat": "minecraft:wheat",
+  "minecraft:carrots": "minecraft:carrot",
+  "minecraft:potatoes": "minecraft:potato",
+  "minecraft:beetroots": "minecraft:beetroot",
+  "minecraft:brown_mushroom": "minecraft:brown_mushroom",
+  "minecraft:red_mushroom": "minecraft:red_mushroom",
+  "minecraft:crimson_fungus": "minecraft:crimson_fungus",
+  "minecraft:warped_fungus": "minecraft:warped_fungus",
+  "minecraft:poppy": "minecraft:poppy",
+  "minecraft:dandelion": "minecraft:dandelion",
+  "minecraft:blue_orchid": "minecraft:blue_orchid",
+  "minecraft:allium": "minecraft:allium",
+  "minecraft:azure_bluet": "minecraft:azure_bluet",
+  "minecraft:red_tulip": "minecraft:red_tulip",
+  "minecraft:orange_tulip": "minecraft:orange_tulip",
+  "minecraft:white_tulip": "minecraft:white_tulip",
+  "minecraft:pink_tulip": "minecraft:pink_tulip",
+  "minecraft:oxeye_daisy": "minecraft:oxeye_daisy",
+  "minecraft:cornflower": "minecraft:cornflower",
+  "minecraft:lily_of_the_valley": "minecraft:lily_of_the_valley",
+  "minecraft:sunflower": "minecraft:sunflower",
+  "minecraft:lilac": "minecraft:lilac",
+  "minecraft:rose_bush": "minecraft:rose_bush",
+  "minecraft:peony": "minecraft:peony",
+  "minecraft:torchflower": "minecraft:torchflower",
+  "minecraft:pitcher_plant": "minecraft:pitcher_plant",
+  "minecraft:oak_sapling": "minecraft:oak_sapling",
+  "minecraft:spruce_sapling": "minecraft:spruce_sapling",
+  "minecraft:birch_sapling": "minecraft:birch_sapling",
+  "minecraft:jungle_sapling": "minecraft:jungle_sapling",
+  "minecraft:acacia_sapling": "minecraft:acacia_sapling",
+  "minecraft:dark_oak_sapling": "minecraft:dark_oak_sapling",
+  "minecraft:cherry_sapling": "minecraft:cherry_sapling",
+  "minecraft:mangrove_propagule": "minecraft:mangrove_propagule"
+};
+
+const LOGS = [
+  "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log",
+  "minecraft:jungle_log", "minecraft:acacia_log", "minecraft:dark_oak_log",
+  "minecraft:mangrove_log", "minecraft:cherry_log", "minecraft:pale_oak_log"
+];
+const PLANKS = [
+  "minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:birch_planks",
+  "minecraft:jungle_planks", "minecraft:acacia_planks", "minecraft:dark_oak_planks",
+  "minecraft:mangrove_planks", "minecraft:cherry_planks", "minecraft:bamboo_planks",
+  "minecraft:crimson_planks", "minecraft:warped_planks"
+];
+const WOOLS = [
+  "minecraft:white_wool", "minecraft:orange_wool", "minecraft:magenta_wool",
+  "minecraft:light_blue_wool", "minecraft:yellow_wool", "minecraft:lime_wool",
+  "minecraft:pink_wool", "minecraft:gray_wool", "minecraft:light_gray_wool",
+  "minecraft:cyan_wool", "minecraft:purple_wool", "minecraft:blue_wool",
+  "minecraft:brown_wool", "minecraft:green_wool", "minecraft:red_wool",
+  "minecraft:black_wool"
+];
+
+for (const id of LOGS) HAND_DROP[id] = id;
+for (const id of PLANKS) HAND_DROP[id] = id;
+for (const id of WOOLS) HAND_DROP[id] = id;
+
+function getHandDrop(typeId) {
+  return HAND_DROP[typeId] || null;
+}
+
+// ==================== ВСПОМОГАТЕЛЬНЫЕ ====================
 const steveTasks = new Map();
 const steveStuck = new Map();
 const lastFace = new Map();
@@ -123,6 +214,29 @@ function giveIfMissing(player, typeId, nameTag, lore) {
   } catch (e) {}
 }
 
+function tryJump(steve, nx, nz, hdist, dy, now, task) {
+  const st = steveStuck.get(steve.id) || { x: steve.location.x, z: steve.location.z, t: now };
+  if (now - st.t > 800) {
+    const moved = Math.sqrt(
+      Math.pow(steve.location.x - st.x, 2) + Math.pow(steve.location.z - st.z, 2)
+    );
+    const needJump =
+      (moved < 0.6 && (hdist > 1.5 || dy > 0.5)) ||
+      (dy > 0.8 && hdist < 4);
+
+    if (needJump) {
+      try {
+        steve.applyImpulse({ x: nx * 0.15, y: 0.42, z: nz * 0.15 });
+      } catch (e) {}
+    }
+    st.x = steve.location.x;
+    st.z = steve.location.z;
+    st.t = now;
+    steveStuck.set(steve.id, st);
+  }
+}
+
+// ==================== СПАВН ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
@@ -166,6 +280,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
   });
 });
 
+// ==================== КЛИКИ ====================
 function handleToolUse(player, item, providedBlock = null) {
   if (!item) return false;
 
@@ -209,6 +324,14 @@ function handleToolUse(player, item, providedBlock = null) {
   const bz = block.z ?? block.location?.z;
   if (bx === undefined || by === undefined || bz === undefined) return true;
 
+  if (isPick) {
+    const dropId = getHandDrop(block.typeId);
+    if (!dropId) {
+      player.sendMessage("§c[Стив] Этот блок нельзя добыть рукой — не буду ломать!");
+      return true;
+    }
+  }
+
   stopNavigation(steve);
   try { steve.clearVelocity(); } catch (e) {}
   setAttacking(steve, false);
@@ -230,6 +353,7 @@ function handleToolUse(player, item, providedBlock = null) {
     y: targetY,
     z: targetZ,
     blockPos: { x: bx, y: by, z: bz },
+    dropType: isPick ? getHandDrop(block.typeId) : null,
     phase: "move",
     navOk,
     lastNavRetry: now,
@@ -256,6 +380,7 @@ world.afterEvents.itemUse.subscribe((e) => {
   try { handleToolUse(e.source, e.itemStack, null); } catch (e) {}
 });
 
+// ==================== ТИКЕР ====================
 system.runInterval(() => {
   try {
     const players = world.getPlayers();
@@ -286,7 +411,7 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
-        // ===== ЛОМАНИЕ 1.2 СЕК =====
+        // ===== ЛОМАНИЕ =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
@@ -350,6 +475,7 @@ system.runInterval(() => {
 
           if (elapsed >= BREAK_DURATION) {
             const rawType = block.typeId;
+            const dropType = task.dropType || getHandDrop(rawType) || rawType;
             const name = rawType.replace("minecraft:", "");
             try { block.setType("minecraft:air"); } catch (e) {}
             try {
@@ -361,7 +487,7 @@ system.runInterval(() => {
             stopAttack(steve);
             if (players[0]) players[0].sendMessage(`§b[Стив] Сломал блок: ${name}. Несу тебе!`);
             task.phase = "returning";
-            task.brokenType = rawType;
+            task.brokenType = dropType;
             task.lastNavRetry = now;
             try { steve.clearVelocity(); } catch (e) {}
             steveStuck.delete(steve.id);
@@ -370,7 +496,7 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ВОЗВРАТ К ИГРОКУ И СКИДЫВАНИЕ БЛОКА =====
+        // ===== ВОЗВРАТ К ИГРОКУ =====
         if (task.phase === "returning") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -429,15 +555,18 @@ system.runInterval(() => {
             curSpeed = Math.sqrt(v.x * v.x + v.z * v.z);
           } catch (e) {}
 
+          const nx = hdist > 0.001 ? dx / hdist : 0;
+          const nz = hdist > 0.001 ? dz / hdist : 0;
+
           if (curSpeed < 0.32 || hdist < 2) {
             const factor = Math.min(1, hdist / 3);
             const impulse = 0.10 * factor;
-            const nx = hdist > 0.001 ? dx / hdist : 0;
-            const nz = hdist > 0.001 ? dz / hdist : 0;
             try {
               steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
             } catch (e) {}
           }
+
+          tryJump(steve, nx, nz, hdist, dy, now, task);
 
           if (now - (task.lastDust || 0) > 200 && curSpeed > 0.05) {
             task.lastDust = now;
@@ -449,28 +578,10 @@ system.runInterval(() => {
               });
             } catch (e) {}
           }
-
-          let st = steveStuck.get(steve.id);
-          if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
-          if (now - st.t > 1500) {
-            const moved = Math.sqrt(
-              Math.pow(steve.location.x - st.x, 2) + Math.pow(steve.location.z - st.z, 2)
-            );
-            if (moved < 0.35 && hdist > 2) {
-              const nx = hdist > 0.001 ? dx / hdist : 0;
-              const nz = hdist > 0.001 ? dz / hdist : 0;
-              try {
-                steve.applyImpulse({ x: nx * 0.12, y: 0.30, z: nz * 0.12 });
-              } catch (e) {}
-            }
-            st.x = steve.location.x;
-            st.z = steve.location.z;
-            st.t = now;
-          }
           continue;
         }
 
-        // ===== ДВИЖЕНИЕ К БЛОКУ/ТОЧКЕ =====
+        // ===== ДВИЖЕНИЕ К ЦЕЛИ =====
         const dx = task.x - steve.location.x;
         const dz = task.z - steve.location.z;
         const dy = task.y - steve.location.y;
@@ -539,6 +650,9 @@ system.runInterval(() => {
           curSpeed = Math.sqrt(v.x * v.x + v.z * v.z);
         } catch (e) {}
 
+        const nx = hdist > 0.001 ? dx / hdist : 0;
+        const nz = hdist > 0.001 ? dz / hdist : 0;
+
         if (task.navOk && curSpeed > 0.05) {
           // навигация работает
         } else {
@@ -551,8 +665,6 @@ system.runInterval(() => {
 
           const factor = Math.min(1, hdist / 3);
           const impulse = 0.10 * factor;
-          const nx = hdist > 0.001 ? dx / hdist : 0;
-          const nz = hdist > 0.001 ? dz / hdist : 0;
 
           if (curSpeed < 0.32 || hdist < 2) {
             try {
@@ -560,6 +672,8 @@ system.runInterval(() => {
             } catch (e) {}
           }
         }
+
+        tryJump(steve, nx, nz, hdist, dy, now, task);
 
         if (now - (task.lastDust || 0) > 200 && curSpeed > 0.05) {
           task.lastDust = now;
@@ -570,24 +684,6 @@ system.runInterval(() => {
               z: steve.location.z + (Math.random() - 0.5) * 0.4
             });
           } catch (e) {}
-        }
-
-        let st = steveStuck.get(steve.id);
-        if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
-        if (now - st.t > 1500) {
-          const moved = Math.sqrt(
-            Math.pow(steve.location.x - st.x, 2) + Math.pow(steve.location.z - st.z, 2)
-          );
-          if (moved < 0.35 && hdist > 2) {
-            const nx = hdist > 0.001 ? dx / hdist : 0;
-            const nz = hdist > 0.001 ? dz / hdist : 0;
-            try {
-              steve.applyImpulse({ x: nx * 0.12, y: 0.30, z: nz * 0.12 });
-            } catch (e) {}
-          }
-          st.x = steve.location.x;
-          st.z = steve.location.z;
-          st.t = now;
         }
       }
     }
