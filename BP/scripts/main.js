@@ -5,6 +5,8 @@ console.warn("§a[Стив] Скрипт загружен!");
 const STEVE_ID = "myaddon:steve_helper";
 const WAND_NAME = "§dВолшебная палочка";
 const PICKAXE_NAME = "§bВолшебная кирка";
+const BREAK_DURATION = 1200;
+const FX_INTERVAL = 120;
 
 const steveTasks = new Map();
 const steveStuck = new Map();
@@ -24,6 +26,22 @@ function setAttacking(steve, value) {
   try {
     if (typeof steve.setProperty === "function") {
       steve.setProperty("is_attacking", !!value);
+    }
+  } catch (e) {}
+}
+
+function playAttack(steve) {
+  try {
+    if (typeof steve.playAnimation === "function") {
+      steve.playAnimation("animation.steve_helper.attack");
+    }
+  } catch (e) {}
+}
+
+function stopAttack(steve) {
+  try {
+    if (typeof steve.stopAnimation === "function") {
+      steve.stopAnimation("animation.steve_helper.attack");
     }
   } catch (e) {}
 }
@@ -194,6 +212,7 @@ function handleToolUse(player, item, providedBlock = null) {
   stopNavigation(steve);
   try { steve.clearVelocity(); } catch (e) {}
   setAttacking(steve, false);
+  stopAttack(steve);
 
   const targetX = bx + 0.5;
   const targetY = by + 1;
@@ -270,6 +289,7 @@ system.runInterval(() => {
           const block = steve.dimension.getBlock(bp);
           if (!block || block.typeId === "minecraft:air") {
             setAttacking(steve, false);
+            stopAttack(steve);
             steveTasks.delete(steve.id);
             steveStuck.delete(steve.id);
             continue;
@@ -283,45 +303,49 @@ system.runInterval(() => {
             }
           } catch (e) {}
 
-          if (now - (task.lastLock || 0) > 500) {
-            task.lastLock = now;
-            const ddx = steve.location.x - task.lockX;
-            const ddz = steve.location.z - task.lockZ;
-            if (Math.abs(ddx) > 0.1 || Math.abs(ddz) > 0.1) {
-              try {
-                steve.teleport(
-                  { x: task.lockX, y: task.lockY, z: task.lockZ },
-                  { rotation: { x: 0, y: task.lockYaw } }
-                );
-              } catch (e) {}
-            }
+          const ddx = steve.location.x - task.lockX;
+          const ddz = steve.location.z - task.lockZ;
+          if (Math.abs(ddx) > 0.05 || Math.abs(ddz) > 0.05) {
+            try {
+              steve.teleport(
+                { x: task.lockX, y: task.lockY, z: task.lockZ },
+                { rotation: { x: 0, y: task.lockYaw } }
+              );
+            } catch (e) {}
           }
 
           if (!task.attackingSet) {
             task.attackingSet = true;
             setAttacking(steve, true);
+            playAttack(steve);
           }
 
           const elapsed = now - task.breakStart;
+          const progress = Math.min(1, elapsed / BREAK_DURATION);
 
           if (now >= task.nextFx) {
-            task.nextFx = now + 200;
+            task.nextFx = now + FX_INTERVAL;
+            const px = bp.x + 0.15 + Math.random() * 0.7;
+            const py = bp.y + 0.15 + Math.random() * 0.7;
+            const pz = bp.z + 0.15 + Math.random() * 0.7;
             try {
-              steve.dimension.spawnParticle("minecraft:critical_hit_emitter", {
-                x: bp.x + 0.5, y: bp.y + 0.5, z: bp.z + 0.5
-              });
+              steve.dimension.spawnParticle("minecraft:basic_crit_particle", { x: px, y: py, z: pz });
+            } catch (e) {}
+            try {
+              steve.dimension.spawnParticle("minecraft:basic_smoke_particle", { x: px, y: py, z: pz });
             } catch (e) {}
             try {
               if (players[0]) {
                 players[0].playSound("dig.stone", {
                   location: { x: bp.x + 0.5, y: bp.y + 0.5, z: bp.z + 0.5 },
-                  volume: 0.6, pitch: 1.0
+                  volume: 0.45 + progress * 0.35,
+                  pitch: 0.7 + progress * 0.7
                 });
               }
             } catch (e) {}
           }
 
-          if (elapsed >= 1200) {
+          if (elapsed >= BREAK_DURATION) {
             const name = block.typeId.replace("minecraft:", "");
             try { block.setType("minecraft:air"); } catch (e) {}
             try {
@@ -330,6 +354,7 @@ system.runInterval(() => {
               });
             } catch (e) {}
             setAttacking(steve, false);
+            stopAttack(steve);
             if (players[0]) players[0].sendMessage(`§b[Стив] Сломал блок: ${name}`);
             steveTasks.delete(steve.id);
             steveStuck.delete(steve.id);
@@ -349,6 +374,7 @@ system.runInterval(() => {
             stopNavigation(steve);
             try { steve.clearVelocity(); } catch (e) {}
             setAttacking(steve, false);
+            stopAttack(steve);
             steveTasks.delete(steve.id);
             steveStuck.delete(steve.id);
             continue;
@@ -368,13 +394,22 @@ system.runInterval(() => {
           stopNavigation(steve);
           try { steve.clearVelocity(); } catch (e) {}
 
-          const dx2 = task.x - steve.location.x;
-          const dz2 = task.z - steve.location.z;
-          const yaw = Math.atan2(-dx2, dz2) * 180 / Math.PI;
+          const cx = task.blockPos.x + 0.5;
+          const cz = task.blockPos.z + 0.5;
+          let sx = steve.location.x - cx;
+          let sz = steve.location.z - cz;
+          const slen = Math.sqrt(sx * sx + sz * sz);
+          if (slen < 0.01) { sx = 1; sz = 0; }
+          else { sx /= slen; sz /= slen; }
 
-          task.lockX = steve.location.x;
-          task.lockY = steve.location.y;
-          task.lockZ = steve.location.z;
+          const lockX = cx + sx * 1.15;
+          const lockZ = cz + sz * 1.15;
+          const lockY = steve.location.y;
+          const yaw = Math.atan2(-(cx - lockX), (cz - lockZ)) * 180 / Math.PI;
+
+          task.lockX = lockX;
+          task.lockY = lockY;
+          task.lockZ = lockZ;
           task.lockYaw = yaw;
           task.lastLock = 0;
           task.attackingSet = false;
@@ -383,9 +418,7 @@ system.runInterval(() => {
           task.nextFx = 0;
 
           try {
-            if (typeof steve.setRotation === "function") {
-              steve.setRotation({ x: 0, y: yaw });
-            }
+            steve.teleport({ x: lockX, y: lockY, z: lockZ }, { rotation: { x: 0, y: yaw } });
           } catch (e) {}
           continue;
         }
