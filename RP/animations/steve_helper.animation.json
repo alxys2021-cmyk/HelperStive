@@ -4,17 +4,24 @@
     "animation.steve_helper.walk": {
       "loop": true,
       "bones": {
+        "rightArm": { "rotation": ["-variable.tcos0", 0, 0] },
+        "leftArm": { "rotation": ["variable.tcos0", 0, 0] },
+        "rightLeg": { "rotation": ["variable.tcos0", 0, 0] },
+        "leftLeg": { "rotation": ["-variable.tcos0", 0, 0] }
+      }
+    },
+    "animation.steve_helper.attack": {
+      "loop": true,
+      "override_previous_animation": true,
+      "animation_length": 0.5,
+      "bones": {
         "rightArm": {
-          "rotation": ["-variable.tcos0", 0, 0]
-        },
-        "leftArm": {
-          "rotation": ["variable.tcos0", 0, 0]
-        },
-        "rightLeg": {
-          "rotation": ["variable.tcos0", 0, 0]
-        },
-        "leftLeg": {
-          "rotation": ["-variable.tcos0", 0, 0]
+          "rotation": {
+            "0.0": [0, 0, 0],
+            "0.15": [-95, 0, 0],
+            "0.35": [-30, 0, 0],
+            "0.5": [0, 0, 0]
+          }
         }
       }
     }
