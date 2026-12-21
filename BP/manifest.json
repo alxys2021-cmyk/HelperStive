@@ -4,21 +4,21 @@
     "name": "Steve Helper BP",
     "description": "Помощник Стив",
     "uuid": "30303030-4141-5252-6363-747474747474",
-    "version": [1, 7, 0],
+    "version": [1, 8, 0],
     "min_engine_version": [1, 21, 90]
   },
   "modules": [
     {
       "type": "data",
       "uuid": "31313131-4242-5353-6464-757575757575",
-      "version": [1, 7, 0]
+      "version": [1, 8, 0]
     },
     {
       "type": "script",
       "language": "javascript",
       "uuid": "32323232-4343-5454-6565-767676767676",
       "entry": "scripts/main.js",
-      "version": [1, 7, 0]
+      "version": [1, 8, 0]
     }
   ],
   "dependencies": [
@@ -28,7 +28,7 @@
     },
     {
       "uuid": "33333333-4444-5555-6666-777777777777",
-      "version": [1, 7, 0]
+      "version": [1, 8, 0]
     }
   ]
 }
