@@ -234,7 +234,9 @@ function handleToolUse(player, item, providedBlock = null) {
     navOk,
     lastNavRetry: now,
     lastLock: 0,
-    attackingSet: false
+    attackingSet: false,
+    playerId: player.id,
+    brokenType: null
   });
   steveStuck.delete(steve.id);
 
@@ -284,6 +286,7 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
+        // ===== ЛОМАНИЕ 1.2 СЕК =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
@@ -346,7 +349,8 @@ system.runInterval(() => {
           }
 
           if (elapsed >= BREAK_DURATION) {
-            const name = block.typeId.replace("minecraft:", "");
+            const rawType = block.typeId;
+            const name = rawType.replace("minecraft:", "");
             try { block.setType("minecraft:air"); } catch (e) {}
             try {
               steve.dimension.spawnParticle("minecraft:critical_hit_emitter", {
@@ -355,14 +359,118 @@ system.runInterval(() => {
             } catch (e) {}
             setAttacking(steve, false);
             stopAttack(steve);
-            if (players[0]) players[0].sendMessage(`§b[Стив] Сломал блок: ${name}`);
-            steveTasks.delete(steve.id);
-            steveStuck.delete(steve.id);
+            if (players[0]) players[0].sendMessage(`§b[Стив] Сломал блок: ${name}. Несу тебе!`);
+            task.phase = "returning";
+            task.brokenType = rawType;
+            task.lastNavRetry = now;
             try { steve.clearVelocity(); } catch (e) {}
+            steveStuck.delete(steve.id);
+            continue;
           }
           continue;
         }
 
+        // ===== ВОЗВРАТ К ИГРОКУ И СКИДЫВАНИЕ БЛОКА =====
+        if (task.phase === "returning") {
+          let targetPlayer = null;
+          if (task.playerId) {
+            for (const pl of players) {
+              if (pl.id === task.playerId) { targetPlayer = pl; break; }
+            }
+          }
+          if (!targetPlayer) targetPlayer = p;
+          if (targetPlayer.dimension.id !== steve.dimension.id) targetPlayer = p;
+
+          const px = targetPlayer.location.x;
+          const py = targetPlayer.location.y;
+          const pz = targetPlayer.location.z;
+          const dx = px - steve.location.x;
+          const dz = pz - steve.location.z;
+          const dy = py - steve.location.y;
+          const hdist = Math.sqrt(dx * dx + dz * dz);
+
+          if (hdist < 2.5) {
+            if (task.brokenType) {
+              const dropName = task.brokenType.replace("minecraft:", "");
+              try {
+                const item = new ItemStack(task.brokenType, 1);
+                targetPlayer.dimension.spawnItem(item, {
+                  x: targetPlayer.location.x,
+                  y: targetPlayer.location.y + 0.5,
+                  z: targetPlayer.location.z
+                });
+                targetPlayer.sendMessage(`§a[Стив] Держи: ${dropName}`);
+              } catch (e) {
+                try {
+                  const item = new ItemStack(task.brokenType, 1);
+                  targetPlayer.getComponent("inventory").container.addItem(item);
+                  targetPlayer.sendMessage(`§a[Стив] Держи: ${dropName}`);
+                } catch (e2) {}
+              }
+            }
+            steveTasks.delete(steve.id);
+            steveStuck.delete(steve.id);
+            try { steve.clearVelocity(); } catch (e) {}
+            continue;
+          }
+
+          faceTarget(steve, px, pz);
+
+          if (now - task.lastNavRetry > 1500) {
+            task.lastNavRetry = now;
+            try {
+              steve.navigateTo({ x: px, y: py, z: pz }, { speedMultiplier: 1.2 });
+            } catch (e) {}
+          }
+
+          let curSpeed = 0;
+          try {
+            const v = steve.getVelocity();
+            curSpeed = Math.sqrt(v.x * v.x + v.z * v.z);
+          } catch (e) {}
+
+          if (curSpeed < 0.32 || hdist < 2) {
+            const factor = Math.min(1, hdist / 3);
+            const impulse = 0.10 * factor;
+            const nx = hdist > 0.001 ? dx / hdist : 0;
+            const nz = hdist > 0.001 ? dz / hdist : 0;
+            try {
+              steve.applyImpulse({ x: nx * impulse, y: 0, z: nz * impulse });
+            } catch (e) {}
+          }
+
+          if (now - (task.lastDust || 0) > 200 && curSpeed > 0.05) {
+            task.lastDust = now;
+            try {
+              steve.dimension.spawnParticle("minecraft:basic_smoke_particle", {
+                x: steve.location.x + (Math.random() - 0.5) * 0.4,
+                y: steve.location.y + 0.1,
+                z: steve.location.z + (Math.random() - 0.5) * 0.4
+              });
+            } catch (e) {}
+          }
+
+          let st = steveStuck.get(steve.id);
+          if (!st) { st = { x: steve.location.x, z: steve.location.z, t: now }; steveStuck.set(steve.id, st); }
+          if (now - st.t > 1500) {
+            const moved = Math.sqrt(
+              Math.pow(steve.location.x - st.x, 2) + Math.pow(steve.location.z - st.z, 2)
+            );
+            if (moved < 0.35 && hdist > 2) {
+              const nx = hdist > 0.001 ? dx / hdist : 0;
+              const nz = hdist > 0.001 ? dz / hdist : 0;
+              try {
+                steve.applyImpulse({ x: nx * 0.12, y: 0.30, z: nz * 0.12 });
+              } catch (e) {}
+            }
+            st.x = steve.location.x;
+            st.z = steve.location.z;
+            st.t = now;
+          }
+          continue;
+        }
+
+        // ===== ДВИЖЕНИЕ К БЛОКУ/ТОЧКЕ =====
         const dx = task.x - steve.location.x;
         const dz = task.z - steve.location.z;
         const dy = task.y - steve.location.y;
