@@ -29,9 +29,7 @@
       "minecraft:nameable": { "allow_name_tag_renaming": true },
       "minecraft:damage_sensor": {
         "triggers": [{ "cause": "all", "deals_damage": false }]
-      },
-      "minecraft:behavior.random_stroll": { "priority": 6, "speed_multiplier": 0.8 },
-      "minecraft:behavior.look_at_player": { "priority": 7, "target_distance": 6, "probability": 0.04 }
+      }
     }
   }
 }
