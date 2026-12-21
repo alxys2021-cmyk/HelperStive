@@ -13,14 +13,14 @@
     "animation.steve_helper.attack": {
       "loop": true,
       "override_previous_animation": true,
-      "animation_length": 0.5,
+      "animation_length": 1.0,
       "bones": {
         "rightArm": {
           "rotation": {
             "0.0": [0, 0, 0],
-            "0.15": [-95, 0, 0],
-            "0.35": [-30, 0, 0],
-            "0.5": [0, 0, 0]
+            "0.35": [-95, 0, 0],
+            "0.65": [-25, 0, 0],
+            "1.0": [0, 0, 0]
           }
         }
       }
