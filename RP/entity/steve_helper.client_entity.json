@@ -3,17 +3,12 @@
   "minecraft:client_entity": {
     "description": {
       "identifier": "myaddon:steve_helper",
-      "materials": {
-        "default": "entity_alphatest"
-      },
-      "textures": {
-        "default": "textures/entity/steve_helper"
-      },
-      "geometry": {
-        "default": "geometry.humanoid.custom"
-      },
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/steve_helper" },
+      "geometry": { "default": "geometry.humanoid.custom" },
       "animations": {
         "walk": "animation.steve_helper.walk",
+        "attack": "animation.steve_helper.attack",
         "look_at_target": "animation.common.look_at_target"
       },
       "scripts": {
@@ -23,14 +18,11 @@
         ],
         "animate": [
           "look_at_target",
-          {
-            "walk": "variable.walk_speed > 0.02"
-          }
+          { "walk": "variable.walk_speed > 0.02" },
+          { "attack": "query.property('is_attacking') == 1.0" }
         ]
       },
-      "render_controllers": [
-        "controller.render.default"
-      ]
+      "render_controllers": ["controller.render.default"]
     }
   }
 }
