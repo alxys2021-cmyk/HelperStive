@@ -9,7 +9,8 @@ const FOOD_WAND_NAME = "§aВолшебная палочка для еды";
 const BREAK_DURATION = 1200;
 const FX_INTERVAL = 120;
 const MAX_FOOD = 5;
-const ANIMAL_SPAWN_INTERVAL_TICKS = 3 * 60 * 20; // 3 минуты
+const ANIMAL_SPAWN_INTERVAL_TICKS = 3 * 60 * 20;
+const NO_MOB_TIMEOUT = 15000;
 
 const FOOD_MOBS = [
   "minecraft:pig", "minecraft:cow", "minecraft:sheep",
@@ -131,14 +132,6 @@ function setAttacking(steve, value) {
   try {
     if (typeof steve.setProperty === "function") {
       steve.setProperty("is_attacking", !!value);
-    }
-  } catch (e) {}
-}
-
-function playAttack(steve) {
-  try {
-    if (typeof steve.playAnimation === "function") {
-      steve.playAnimation("animation.steve_helper.attack");
     }
   } catch (e) {}
 }
@@ -371,6 +364,25 @@ function moveToward(steve, tx, ty, tz, task, now) {
   return hdist;
 }
 
+function cleanupFoodDrops(dim, loc, dropId) {
+  if (!dropId) return;
+  try {
+    const ents = dim.getEntities({ location: loc, maxDistance: 6 });
+    for (const it of ents) {
+      if (it.typeId !== "minecraft:item") continue;
+      let ic = null;
+      try { ic = it.getComponent("minecraft:item"); } catch (e) {}
+      if (!ic) {
+        try { ic = it.getComponent("item"); } catch (e) {}
+      }
+      if (!ic || !ic.itemStack) continue;
+      if (ic.itemStack.typeId === dropId) {
+        try { it.remove(); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+}
+
 world.afterEvents.playerSpawn.subscribe((eventData) => {
   if (!eventData.initialSpawn) return;
   const player = eventData.player;
@@ -467,7 +479,8 @@ function handleToolUse(player, item, providedBlock = null) {
       lastTargetTime: now,
       playerId: player.id,
       attackingSet: false,
-      lastDust: 0
+      lastDust: 0,
+      lastCleanup: 0
     });
     player.sendMessage("§a[Стив] Иду искать еду!");
     return true;
@@ -560,6 +573,7 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
+        // ===== ЕДА: ОХОТА =====
         if (task.type === "food" && task.phase === "hunt") {
           let mob = null;
           if (task.huntTargetId) {
@@ -574,7 +588,10 @@ system.runInterval(() => {
 
           if (!mob && task.huntTargetType) {
             const food = FOOD_DROPS[task.huntTargetType];
-            if (food) task.foodList.push(food);
+            if (food) {
+              task.foodList.push(food);
+              cleanupFoodDrops(p.dimension, steve.location, food);
+            }
             task.huntTargetType = null;
             task.huntTargetId = null;
             task.attackingSet = false;
@@ -606,6 +623,18 @@ system.runInterval(() => {
               task.lastTargetTime = now;
               mob = best;
             } else {
+              if (task.foodList.length > 0) {
+                task.phase = "return_food";
+                steveStuck.delete(steve.id);
+                if (p.id === task.playerId) p.sendMessage(`§a[Стив] Добыл ${task.foodList.length} еды. Больше животных нет — иду к тебе.`);
+                continue;
+              }
+              if (now - task.lastTargetTime > NO_MOB_TIMEOUT) {
+                task.phase = "return_food";
+                steveStuck.delete(steve.id);
+                if (p.id === task.playerId) p.sendMessage("§a[Стив] Не нашёл животных. Возвращаюсь.");
+                continue;
+              }
               continue;
             }
           }
@@ -616,34 +645,41 @@ system.runInterval(() => {
           const hdistM = Math.sqrt(dxm * dxm + dzm * dzm);
 
           if (hdistM < 2.2) {
-            if (!lookAtSafe(steve, mob.location)) {
-              faceTarget(steve, mob.location.x, mob.location.z);
-            }
             if (!task.attackingSet) {
               task.attackingSet = true;
               setAttacking(steve, true);
+              if (!lookAtSafe(steve, mob.location)) {
+                faceTarget(steve, mob.location.x, mob.location.z);
+              }
             }
             if (now - task.lastHit > 500) {
               task.lastHit = now;
+              const mobType = task.huntTargetType || mob.typeId;
+              const mobPos = { x: mob.location.x, y: mob.location.y, z: mob.location.z };
               try { mob.applyDamage(2); } catch (e) {}
-            }
-            let dead = false;
-            try {
-              const hp = mob.getComponent("health");
-              if (!hp || hp.currentValue <= 0) dead = true;
-            } catch (e) { dead = true; }
-            if (dead) {
-              const food = FOOD_DROPS[task.huntTargetType || mob.typeId];
-              if (food) task.foodList.push(food);
-              task.huntTargetId = null;
-              task.huntTargetType = null;
-              task.attackingSet = false;
-              setAttacking(steve, false);
-              task.lastTargetTime = now;
-              if (task.foodList.length >= MAX_FOOD) {
-                task.phase = "return_food";
-                steveStuck.delete(steve.id);
-                if (p.id === task.playerId) p.sendMessage("§a[Стив] Собрал 5 еды! Иду к тебе.");
+
+              let dead = false;
+              try {
+                const hp = mob.getComponent("health");
+                if (!hp || hp.currentValue <= 0) dead = true;
+              } catch (e) { dead = true; }
+
+              if (dead) {
+                const food = FOOD_DROPS[mobType];
+                if (food) {
+                  task.foodList.push(food);
+                  system.runTimeout(() => cleanupFoodDrops(p.dimension, mobPos, food), 5);
+                }
+                task.huntTargetId = null;
+                task.huntTargetType = null;
+                task.attackingSet = false;
+                setAttacking(steve, false);
+                task.lastTargetTime = now;
+                if (task.foodList.length >= MAX_FOOD) {
+                  task.phase = "return_food";
+                  steveStuck.delete(steve.id);
+                  if (p.id === task.playerId) p.sendMessage("§a[Стив] Собрал 5 еды! Иду к тебе.");
+                }
               }
             }
           } else {
@@ -653,9 +689,19 @@ system.runInterval(() => {
             }
             moveToward(steve, mob.location.x, mob.location.y, mob.location.z, task, now);
           }
+
+          // Страховочная чистка дропа еды вокруг Стива
+          if (now - (task.lastCleanup || 0) > 500 && task.foodList.length > 0) {
+            task.lastCleanup = now;
+            const unique = new Set(task.foodList);
+            for (const fid of unique) {
+              cleanupFoodDrops(p.dimension, steve.location, fid);
+            }
+          }
           continue;
         }
 
+        // ===== ЕДА: ВОЗВРАТ К ИГРОКУ =====
         if (task.type === "food" && task.phase === "return_food") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -697,6 +743,7 @@ system.runInterval(() => {
           continue;
         }
 
+        // ===== ЛОМАНИЕ БЛОКА =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
@@ -730,7 +777,6 @@ system.runInterval(() => {
           if (!task.attackingSet) {
             task.attackingSet = true;
             setAttacking(steve, true);
-            playAttack(steve);
           }
 
           const elapsed = now - task.breakStart;
@@ -780,6 +826,7 @@ system.runInterval(() => {
           continue;
         }
 
+        // ===== ВОЗВРАТ С ЛУТОМ =====
         if (task.phase === "returning") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -826,6 +873,7 @@ system.runInterval(() => {
           continue;
         }
 
+        // ===== ДВИЖЕНИЕ К БЛОКУ / ТОЧКЕ =====
         if (task.type === "break") {
           const b = steve.dimension.getBlock(task.blockPos);
           if (!b || b.typeId === "minecraft:air") {
