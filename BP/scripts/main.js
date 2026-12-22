@@ -8,8 +8,8 @@ const PICKAXE_NAME = "§bВолшебная кирка";
 const FOOD_WAND_NAME = "§aВолшебная палочка для еды";
 const BREAK_DURATION = 1200;
 const FX_INTERVAL = 120;
-const HUNT_TIMEOUT = 10000;
 const MAX_FOOD = 5;
+const ANIMAL_SPAWN_INTERVAL_TICKS = 3 * 60 * 20; // 3 минуты
 
 const FOOD_MOBS = [
   "minecraft:pig", "minecraft:cow", "minecraft:sheep",
@@ -117,6 +117,7 @@ const steveTasks = new Map();
 const steveStuck = new Map();
 const sneakCooldowns = new Map();
 const lastClick = new Map();
+let firstAnimalsSpawned = false;
 
 function stopNavigation(steve) {
   try {
@@ -227,6 +228,51 @@ function giveIfMissing(player, typeId, nameTag, lore) {
     item.nameTag = nameTag;
     item.setLore(lore);
     inv.addItem(item);
+  } catch (e) {}
+}
+
+function findSpawnY(dim, x, z, baseY) {
+  for (let y = baseY + 6; y >= baseY - 12; y--) {
+    const below = dim.getBlock({ x, y: y - 1, z });
+    const at = dim.getBlock({ x, y, z });
+    if (!below || !at) continue;
+    if (at.typeId !== "minecraft:air") continue;
+    if (below.typeId === "minecraft:air") continue;
+    if (below.typeId === "minecraft:water" || below.typeId === "minecraft:lava") continue;
+    if (below.isSolid === false) continue;
+    return y;
+  }
+  return null;
+}
+
+function spawnFoodAnimalsNearPlayers() {
+  try {
+    for (const p of world.getPlayers()) {
+      const dim = p.dimension;
+      let count = 0;
+      const ents = dim.getEntities({ location: p.location, maxDistance: 30 });
+      for (const e of ents) {
+        if (FOOD_MOBS.includes(e.typeId)) count++;
+      }
+      if (count >= 21) continue;
+
+      const types = [
+        "minecraft:cow", "minecraft:cow", "minecraft:cow", "minecraft:cow",
+        "minecraft:pig", "minecraft:pig", "minecraft:pig"
+      ];
+
+      for (const t of types) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 8 + Math.random() * 10;
+        const x = Math.floor(p.location.x + Math.cos(angle) * dist);
+        const z = Math.floor(p.location.z + Math.sin(angle) * dist);
+        const y = findSpawnY(dim, x, z, Math.floor(p.location.y));
+        if (y === null) continue;
+        try {
+          dim.spawnEntity(t, { x: x + 0.5, y, z: z + 0.5 });
+        } catch (e) {}
+      }
+    }
   } catch (e) {}
 }
 
@@ -362,6 +408,11 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       giveIfMissing(player, "minecraft:diamond_pickaxe", PICKAXE_NAME, ["§7ПКМ по блоку — Стив ломает его"]);
       giveIfMissing(player, "minecraft:carrot_on_a_stick", FOOD_WAND_NAME, ["§7ПКМ — Стив идёт добывать еду"]);
       player.sendMessage("§d[Стив] Ты получил Волшебные палочки и кирку!");
+
+      if (!firstAnimalsSpawned) {
+        firstAnimalsSpawned = true;
+        system.runTimeout(() => spawnFoodAnimalsNearPlayers(), 60);
+      }
     } catch (e) {
       player.sendMessage("§c[Ошибка] " + e.message);
     }
@@ -555,11 +606,6 @@ system.runInterval(() => {
               task.lastTargetTime = now;
               mob = best;
             } else {
-              if (now - task.lastTargetTime > HUNT_TIMEOUT) {
-                task.phase = "return_food";
-                steveStuck.delete(steve.id);
-                if (p.id === task.playerId) p.sendMessage("§a[Стив] Не нашёл мобов, возвращаюсь.");
-              }
               continue;
             }
           }
@@ -845,3 +891,5 @@ system.runInterval(() => {
     }
   } catch (e) {}
 }, 2);
+
+system.runInterval(spawnFoodAnimalsNearPlayers, ANIMAL_SPAWN_INTERVAL_TICKS);
