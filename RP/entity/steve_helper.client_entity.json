@@ -18,12 +18,8 @@
         ],
         "animate": [
           "look_at_target",
-          {
-            "walk": "variable.walk_speed > 0.02 && query.property('is_attacking') == 0.0"
-          },
-          {
-            "attack": "query.property('is_attacking') == 1.0"
-          }
+          { "walk": "variable.walk_speed > 0.02 && query.property('is_attacking') == 0.0" },
+          { "attack": "query.property('is_attacking') == 1.0" }
         ]
       },
       "render_controllers": ["controller.render.default"]
