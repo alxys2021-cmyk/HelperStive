@@ -1,4 +1,5 @@
 import { world, system, ItemStack } from "@minecraft/server";
+import { ActionFormData } from "@minecraft/server-ui";
 
 console.warn("§a[Стив] Скрипт загружен!");
 
@@ -17,9 +18,12 @@ const MAX_WOOD = 10;
 const ANIMAL_SPAWN_INTERVAL_TICKS = 3 * 60 * 20;
 const NO_MOB_TIMEOUT = 15000;
 const MOB_SEARCH_RADIUS = 120;
-const LOG_SEARCH_RADIUS = 16;
+const LOG_SEARCH_RADIUS = 12;
 const LOG_NEAR_RADIUS = 6;
-const SEARCH_COOLDOWN_MS = 1000;
+const SEARCH_COOLDOWN_MS = 1500;
+const FOLLOW_DURATION_MS = 45000;
+const PILLAR_COOLDOWN_MS = 400;
+const MENU_COOLDOWN_MS = 2000;
 
 const FOOD_MOBS = [
   "minecraft:pig", "minecraft:cow", "minecraft:sheep",
@@ -120,6 +124,7 @@ const steveTasks = new Map();
 const steveStuck = new Map();
 const sneakCooldowns = new Map();
 const lastClick = new Map();
+const lastMenuOpen = new Map();
 let firstAnimalsSpawned = false;
 
 function stopNavigation(steve) {
@@ -297,12 +302,37 @@ function hasObstacleAhead(steve, nx, nz) {
   return false;
 }
 
-function tryJump(steve, nx, nz, hdist, dy, now) {
+function pillarUp(steve, task, now) {
+  if (now - (task.lastPillar || 0) < PILLAR_COOLDOWN_MS) return false;
   let onGround = true;
   try {
     if (typeof steve.isOnGround === "boolean") onGround = steve.isOnGround;
   } catch (e) {}
-  if (!onGround) return false;
+  if (onGround) return false;
+
+  try {
+    const dim = steve.dimension;
+    const bx = Math.floor(steve.location.x);
+    const by = Math.floor(steve.location.y);
+    const bz = Math.floor(steve.location.z);
+    const below = dim.getBlock({ x: bx, y: by - 1, z: bz });
+    if (!below || below.typeId !== "minecraft:air") return false;
+    below.setType("minecraft:dirt");
+    task.lastPillar = now;
+    return true;
+  } catch (e) { return false; }
+}
+
+function tryJump(steve, nx, nz, hdist, dy, now, task) {
+  let onGround = true;
+  try {
+    if (typeof steve.isOnGround === "boolean") onGround = steve.isOnGround;
+  } catch (e) {}
+
+  if (!onGround) {
+    if (task && dy > 1.0) pillarUp(steve, task, now);
+    return false;
+  }
 
   let st = steveStuck.get(steve.id);
   if (!st) {
@@ -320,17 +350,19 @@ function tryJump(steve, nx, nz, hdist, dy, now) {
 
   const obstacle = hasObstacleAhead(steve, nx, nz);
   const needJump = obstacle || (dy > 0.5 && hdist < 6) || (moved < 0.4 && hdist > 1.5);
-  if (!needJump) return false;
 
-  const hasDir = Math.abs(nx) + Math.abs(nz) > 0.01;
-  try {
-    steve.applyImpulse({
-      x: hasDir ? nx * 0.1 : 0,
-      y: 0.55,
-      z: hasDir ? nz * 0.1 : 0
-    });
-  } catch (e) {}
-  return true;
+  if (needJump) {
+    const hasDir = Math.abs(nx) + Math.abs(nz) > 0.01;
+    try {
+      steve.applyImpulse({
+        x: hasDir ? nx * 0.1 : 0,
+        y: 0.55,
+        z: hasDir ? nz * 0.1 : 0
+      });
+    } catch (e) {}
+    return true;
+  }
+  return false;
 }
 
 function moveToward(steve, tx, ty, tz, task, now) {
@@ -352,7 +384,7 @@ function moveToward(steve, tx, ty, tz, task, now) {
   const nx = hdist > 0.001 ? dx / hdist : 0;
   const nz = hdist > 0.001 ? dz / hdist : 0;
 
-  const jumped = tryJump(steve, nx, nz, hdist, dy, now);
+  const jumped = tryJump(steve, nx, nz, hdist, dy, now, task);
 
   if (!jumped && curSpeed < 0.35 && hdist > 0.001) {
     try {
@@ -422,7 +454,7 @@ function findNearestLog(dim, center, radius) {
       for (let dz = -r; dz <= r; dz++) {
         const dist2 = dx * dx + dz * dz;
         if (dist2 > r * r) continue;
-        for (let dy = 8; dy >= -8; dy--) {
+        for (let dy = 6; dy >= -6; dy--) {
           const b = dim.getBlock({ x: cx + dx, y: cy + dy, z: cz + dz });
           if (!b) continue;
           if (!LOG_TYPES.includes(b.typeId)) continue;
@@ -437,6 +469,128 @@ function findNearestLog(dim, center, radius) {
     return best;
   } catch (e) {}
   return null;
+}
+
+function startWoodTask(player, steve) {
+  stopNavigation(steve);
+  setAttacking(steve, false);
+  stopAttack(steve);
+  steveStuck.delete(steve.id);
+  steveTasks.set(steve.id, {
+    type: "wood",
+    phase: "search",
+    woodList: [],
+    targetLog: null,
+    logType: null,
+    lastHit: 0,
+    lastDust: 0,
+    lastSearchTime: 0,
+    lastPillar: 0,
+    playerId: player.id,
+    attackingSet: false
+  });
+  player.sendMessage("§6[Стив] Иду искать дерево!");
+}
+
+function startFoodTask(player, steve, now) {
+  stopNavigation(steve);
+  setAttacking(steve, false);
+  stopAttack(steve);
+  steveStuck.delete(steve.id);
+  steveTasks.set(steve.id, {
+    type: "food",
+    phase: "hunt",
+    foodList: [],
+    huntTargetId: null,
+    huntTargetType: null,
+    lastHit: 0,
+    lastTargetTime: now,
+    lastMobSearch: 0,
+    lastPillar: 0,
+    playerId: player.id,
+    attackingSet: false,
+    lastDust: 0,
+    lastCleanup: 0,
+    lastMobPos: null
+  });
+  player.sendMessage("§a[Стив] Иду искать еду!");
+}
+
+function startFollowTask(player, steve, now) {
+  stopNavigation(steve);
+  setAttacking(steve, false);
+  stopAttack(steve);
+  steveStuck.delete(steve.id);
+  steveTasks.set(steve.id, {
+    type: "follow",
+    phase: "follow",
+    followUntil: now + FOLLOW_DURATION_MS,
+    playerId: player.id,
+    lastDust: 0,
+    lastPillar: 0,
+    attackingSet: false
+  });
+  player.sendMessage("§b[Стив] Следую за тобой! (45 сек)");
+}
+
+function getSteveStatus(steve) {
+  if (!steveTasks.has(steve.id)) return "§aСвободен";
+  const t = steveTasks.get(steve.id);
+  if (t.type === "wood") return "§6Рубит дерево";
+  if (t.type === "food") return "§eИщет еду";
+  if (t.type === "follow") return "§bСледует за тобой";
+  if (t.type === "break") return "§bЛомает блок";
+  if (t.type === "walk") return "§bИдёт к цели";
+  return "§fЗанят";
+}
+
+function openSteveMenu(player, steve) {
+  try {
+    const now = Date.now();
+    const last = lastMenuOpen.get(player.id) || 0;
+    if (now - last < MENU_COOLDOWN_MS) return;
+    lastMenuOpen.set(player.id, now);
+
+    let health = 40;
+    try {
+      const hc = steve.getComponent("health");
+      if (hc) health = Math.floor(hc.currentValue);
+    } catch (e) {}
+
+    const status = getSteveStatus(steve);
+    const loc = steve.location;
+    const coords = `§7X=${Math.floor(loc.x)} §7Y=${Math.floor(loc.y)} §7Z=${Math.floor(loc.z)}`;
+
+    const body =
+      "§7§m──────────────────────────\n" +
+      "§fСтатус: " + status + "\n" +
+      "§fЗдоровье: §c" + health + " ❤\n" +
+      "§fПозиция: " + coords + "\n" +
+      "§7§m──────────────────────────\n" +
+      "§e§lДействия:\n" +
+      "§7• §a🌲 Рубить деревья §7— Стив найдёт дерево, нарубит 10 брёвен и принесёт\n" +
+      "§7• §e🍖 Найти еду §7— Стив убьёт животных и принесёт 5 еды\n" +
+      "§7• §b🏃 Идти за мной §7— следует за тобой 45 секунд\n" +
+      "§7§m──────────────────────────\n" +
+      "§8(нажми на кнопку ниже)";
+
+    const form = new ActionFormData()
+      .title("§l§6✦ Стив-Помощник ✦")
+      .body(body)
+      .button("§l§a🌲  РУБИТЬ ДЕРЕВЬЯ")
+      .button("§l§e🍖  НАЙТИ ЕДУ")
+      .button("§l§b🏃  ИДИ ЗА МНОЙ (45с)")
+      .button("§l§c✖  ЗАКРЫТЬ");
+
+    form.show(player).then((response) => {
+      if (response.canceled) return;
+      const sel = response.selection;
+      const n = Date.now();
+      if (sel === 0) startWoodTask(player, steve);
+      else if (sel === 1) startFoodTask(player, steve, n);
+      else if (sel === 2) startFollowTask(player, steve, n);
+    }).catch(() => {});
+  } catch (e) {}
 }
 
 world.afterEvents.playerSpawn.subscribe((eventData) => {
@@ -477,6 +631,7 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       giveIfMissing(player, "minecraft:carrot_on_a_stick", FOOD_WAND_NAME, ["§7ПКМ — Стив идёт добывать еду"]);
       giveIfMissing(player, WOOD_WAND_ID, WOOD_WAND_NAME, ["§7ПКМ — Стив идёт рубить дерево"]);
       player.sendMessage("§d[Стив] Ты получил Волшебные палочки и кирку!");
+      player.sendMessage("§e[Стив] Кликни по Стиву или присядь рядом с ним с пустой рукой — откроется меню!");
 
       if (!firstAnimalsSpawned) {
         firstAnimalsSpawned = true;
@@ -486,6 +641,15 @@ world.afterEvents.playerSpawn.subscribe((eventData) => {
       player.sendMessage("§c[Ошибка] " + e.message);
     }
   });
+});
+
+world.afterEvents.playerInteractWithEntity.subscribe((eventData) => {
+  try {
+    const player = eventData.player;
+    const entity = eventData.target;
+    if (!entity || entity.typeId !== STEVE_ID) return;
+    openSteveMenu(player, entity);
+  } catch (e) {}
 });
 
 function handleToolUse(player, item, providedBlock = null) {
@@ -523,47 +687,12 @@ function handleToolUse(player, item, providedBlock = null) {
   }
 
   if (isFoodWand) {
-    stopNavigation(steve);
-    setAttacking(steve, false);
-    stopAttack(steve);
-    steveStuck.delete(steve.id);
-    steveTasks.set(steve.id, {
-      type: "food",
-      phase: "hunt",
-      foodList: [],
-      huntTargetId: null,
-      huntTargetType: null,
-      lastHit: 0,
-      lastTargetTime: now,
-      lastMobSearch: 0,
-      playerId: player.id,
-      attackingSet: false,
-      lastDust: 0,
-      lastCleanup: 0,
-      lastMobPos: null
-    });
-    player.sendMessage("§a[Стив] Иду искать еду!");
+    startFoodTask(player, steve, now);
     return true;
   }
 
   if (isWoodWand) {
-    stopNavigation(steve);
-    setAttacking(steve, false);
-    stopAttack(steve);
-    steveStuck.delete(steve.id);
-    steveTasks.set(steve.id, {
-      type: "wood",
-      phase: "search",
-      woodList: [],
-      targetLog: null,
-      logType: null,
-      lastHit: 0,
-      lastDust: 0,
-      lastSearchTime: 0,
-      playerId: player.id,
-      attackingSet: false
-    });
-    player.sendMessage("§6[Стив] Иду искать дерево!");
+    startWoodTask(player, steve);
     return true;
   }
 
@@ -601,6 +730,7 @@ function handleToolUse(player, item, providedBlock = null) {
     dropType: isPick ? getHandDrop(block.typeId) : null,
     phase: "move",
     lastLock: 0,
+    lastPillar: 0,
     attackingSet: false,
     playerId: player.id,
     brokenType: null,
@@ -632,17 +762,30 @@ system.runInterval(() => {
       const inv = p.getComponent("inventory");
       if (!inv) continue;
       const item = inv.container.getItem(p.selectedSlotIndex);
-      if (!item) continue;
-      const isTool =
+      if (!p.isSneaking) continue;
+
+      const isTool = item && (
         (item.typeId === "minecraft:stick" && item.nameTag === WAND_NAME) ||
         (item.typeId === "minecraft:diamond_pickaxe" && item.nameTag === PICKAXE_NAME) ||
         (item.typeId === "minecraft:carrot_on_a_stick" && item.nameTag === FOOD_WAND_NAME) ||
-        (item.typeId === WOOD_WAND_ID && item.nameTag === WOOD_WAND_NAME);
-      if (!isTool || !p.isSneaking) continue;
-      const last = sneakCooldowns.get(p.id) || 0;
-      if (now - last > 2000) {
-        sneakCooldowns.set(p.id, now);
-        handleToolUse(p, item, null);
+        (item.typeId === WOOD_WAND_ID && item.nameTag === WOOD_WAND_NAME)
+      );
+
+      if (isTool) {
+        const last = sneakCooldowns.get(p.id) || 0;
+        if (now - last > 2000) {
+          sneakCooldowns.set(p.id, now);
+          handleToolUse(p, item, null);
+        }
+      } else {
+        const steves = p.dimension.getEntities({
+          location: p.location,
+          maxDistance: 6,
+          type: STEVE_ID
+        });
+        if (steves.length > 0) {
+          openSteveMenu(p, steves[0]);
+        }
       }
     }
 
@@ -655,7 +798,42 @@ system.runInterval(() => {
         if (!steveTasks.has(steve.id)) continue;
         const task = steveTasks.get(steve.id);
 
-        // ===== ЕДА: ОХОТА =====
+        if (task.type === "follow") {
+          if (now >= task.followUntil) {
+            steveTasks.delete(steve.id);
+            steveStuck.delete(steve.id);
+            try { steve.clearVelocity(); } catch (e) {}
+            if (p.id === task.playerId) p.sendMessage("§b[Стив] Хватит, я отстал.");
+            continue;
+          }
+
+          let targetPlayer = null;
+          if (task.playerId) {
+            for (const pl of players) {
+              if (pl.id === task.playerId) { targetPlayer = pl; break; }
+            }
+          }
+          if (!targetPlayer) targetPlayer = p;
+          if (targetPlayer.dimension.id !== steve.dimension.id) targetPlayer = p;
+
+          const px = targetPlayer.location.x;
+          const py = targetPlayer.location.y;
+          const pz = targetPlayer.location.z;
+          const dx = px - steve.location.x;
+          const dz = pz - steve.location.z;
+          const hdist = Math.sqrt(dx * dx + dz * dz);
+
+          if (hdist > 4) {
+            moveToward(steve, px, py, pz, task, now);
+          } else {
+            if (!lookAtSafe(steve, targetPlayer.location)) {
+              faceTarget(steve, px, pz);
+            }
+            try { steve.clearVelocity(); } catch (e) {}
+          }
+          continue;
+        }
+
         if (task.type === "food" && task.phase === "hunt") {
           let mob = null;
           if (task.huntTargetId) {
@@ -668,7 +846,6 @@ system.runInterval(() => {
             }
           }
 
-          // Цель исчезла без нашего удара
           if (!mob && task.huntTargetType) {
             const food = FOOD_DROPS[task.huntTargetType];
             if (food) {
@@ -786,7 +963,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ЕДА: ВОЗВРАТ К ИГРОКУ =====
         if (task.type === "food" && task.phase === "return_food") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -828,7 +1004,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДЕРЕВО: ПОИСК =====
         if (task.type === "wood" && task.phase === "search") {
           if (now - (task.lastSearchTime || 0) > SEARCH_COOLDOWN_MS) {
             task.lastSearchTime = now;
@@ -851,7 +1026,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДЕРЕВО: ИДЁМ К БРЕВНУ =====
         if (task.type === "wood" && task.phase === "move_log") {
           const log = task.targetLog;
           if (!log) { task.phase = "search"; continue; }
@@ -878,7 +1052,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДЕРЕВО: РУБКА =====
         if (task.type === "wood" && task.phase === "chop") {
           const log = task.targetLog;
           const b = log ? p.dimension.getBlock(log) : null;
@@ -956,7 +1129,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДЕРЕВО: ВОЗВРАТ =====
         if (task.type === "wood" && task.phase === "return_wood") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -998,7 +1170,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ЛОМАНИЕ БЛОКА =====
         if (task.phase === "breaking") {
           const bp = task.blockPos;
           const block = steve.dimension.getBlock(bp);
@@ -1082,7 +1253,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ВОЗВРАТ С ЛУТОМ =====
         if (task.phase === "returning") {
           let targetPlayer = null;
           if (task.playerId) {
@@ -1129,7 +1299,6 @@ system.runInterval(() => {
           continue;
         }
 
-        // ===== ДВИЖЕНИЕ К БЛОКУ / ТОЧКЕ =====
         if (task.type === "break") {
           const b = steve.dimension.getBlock(task.blockPos);
           if (!b || b.typeId === "minecraft:air") {
